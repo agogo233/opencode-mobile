@@ -1488,9 +1488,11 @@ export default function SessionScreen() {
               maxLength={10000}
               testID="chat-message-input"
             />
-            {/* Stop button: only when busy and no input */}
-            {isSending && !input.trim() && attachments.length === 0 && !speech.listening && (
-              <TouchableOpacity style={s.stopBtn} onPress={abortSession}>
+            {/* Stop button: visible the whole time a run is in flight, even
+                while a follow-up is being typed — the queued-send feature
+                below is untouched, so both buttons coexist while typing. */}
+            {isSending && !speech.listening && (
+              <TouchableOpacity style={s.stopBtn} onPress={abortSession} testID="chat-stop-button">
                 <Ionicons name="stop" size={20} color="#ffffff" />
               </TouchableOpacity>
             )}

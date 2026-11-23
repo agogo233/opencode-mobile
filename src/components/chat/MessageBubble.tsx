@@ -14,6 +14,24 @@ import { useSessions } from "../../stores/sessions"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
 
+// Same relative format as formatTime in SessionInfo.tsx (duplicated because
+// that helper is module-private and this component must not depend on that
+// file — same convention as SubagentSection.tsx). Keys come from the shared
+// chat.sessionInfo.time catalog, so all locales already carry them.
+type Translate = ReturnType<typeof useTranslation>["t"]
+
+function formatTime(ts: number, t: Translate): string {
+  const diff = Date.now() - ts
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 1) return t("chat.sessionInfo.time.justNow")
+  if (mins < 60) return t("chat.sessionInfo.time.minutesAgo", { count: mins })
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return t("chat.sessionInfo.time.hoursAgo", { count: hours })
+  const days = Math.floor(hours / 24)
+  if (days < 7) return t("chat.sessionInfo.time.daysAgo", { count: days })
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
 interface Props {
   message: Message
   /** Optional: when omitted, the bubble subscribes to its own parts row-level
@@ -197,6 +215,13 @@ export const MessageBubble = memo(
             {message.cost ? ` · $${message.cost.toFixed(4)}` : ""}
           </Text>
         )}
+
+        {/* Relative creation time at the bottom of the bubble content, for
+            both roles. Guarded: a message without a real created timestamp
+            would otherwise render as the epoch date. */}
+        {message.time?.created ? (
+          <Text style={[s.time, isDark && s.timeDark]}>{formatTime(message.time.created, t)}</Text>
+        ) : null}
       </View>
     )
   },
@@ -272,6 +297,9 @@ const s = StyleSheet.create({
 
   tokens: { fontSize: 11, color: "#999999", marginTop: 8 },
   tokensDark: { color: "#666666" },
+
+  time: { fontSize: 11, color: "#999999", marginTop: 8 },
+  timeDark: { color: "#666666" },
 
   // Run-level error block inside an assistant bubble
   errorBlock: {
