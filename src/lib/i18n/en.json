@@ -530,7 +530,8 @@
     },
     "agentPicker": {
       "title": "Select Agent",
-      "empty": "No agents available"
+      "empty": "No agents available",
+      "default": "Default"
     },
     "mentionPopover": {
       "searching": "Searching files...",

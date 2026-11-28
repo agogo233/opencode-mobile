@@ -380,6 +380,11 @@
     "unlockButton": "Разблокировать"
   },
   "chat": {
+    "agentPicker": {
+      "title": "Выбрать агента",
+      "empty": "Нет доступных агентов",
+      "default": "По умолчанию"
+    },
     "permissionPrompt": {
       "title": "Требуется разрешение",
       "deny": "Запретить",

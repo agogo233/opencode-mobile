@@ -530,7 +530,8 @@
     },
     "agentPicker": {
       "title": "选择代理",
-      "empty": "没有可用代理"
+      "empty": "没有可用代理",
+      "default": "默认"
     },
     "mentionPopover": {
       "searching": "正在搜索文件...",

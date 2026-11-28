@@ -1486,7 +1486,7 @@ export default function SessionScreen() {
           >
             <View style={[s.agentDot, { backgroundColor: agentColor }]} />
             <Text style={[s.agentLabel, isDark && s.textWhite]} numberOfLines={1}>
-              {agent || "build"}
+              {agent || t("chat.agentPicker.default")}
             </Text>
             <Ionicons name="swap-horizontal-outline" size={12} color={isDark ? "#888888" : "#666666"} />
           </TouchableOpacity>
