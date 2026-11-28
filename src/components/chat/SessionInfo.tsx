@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from "rea
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import type { Message, Session } from "../../lib/sdk"
+import { formatSessionCost, sessionCost } from "../../lib/session-cost"
 import type { Provider } from "../../stores/catalog"
 
 interface Props {
@@ -25,9 +26,6 @@ function compact(n: number): string {
   return String(n)
 }
 
-function formatCost(cost: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(cost)
-}
 
 function formatTime(ts: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
   const diff = Date.now() - ts
@@ -54,15 +52,14 @@ export function SessionInfo({
   onClose,
   onBrowseFiles,
 }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   // Match TUI: last assistant message tokens (context window), cumulative cost
   const stats = useMemo(() => {
-    let cost = 0
+    const cost = sessionCost(messages)
     let last: Message | null = null
 
     for (const msg of messages) {
       if (msg.role !== "assistant") continue
-      if (msg.cost) cost += msg.cost
       if (msg.tokens && msg.tokens.output > 0) last = msg
     }
 
@@ -107,7 +104,7 @@ export function SessionInfo({
               {stats.percent > 0 && <Text style={[s.percent, isDark && s.dimDark]}>{`  ${stats.percent}%`}</Text>}
             </Text>
           )}
-          {hasCost && <Text style={[s.cost, isDark && s.dimDark]}>({formatCost(stats.cost, i18n.language)})</Text>}
+          {hasCost && <Text style={[s.cost, isDark && s.dimDark]}>({formatSessionCost(stats.cost)})</Text>}
           {!hasTokens && !hasCost && (
             <Text style={[s.cost, isDark && s.dimDark]}>{t("chat.sessionInfo.noUsageData")}</Text>
           )}

@@ -40,16 +40,19 @@ interface CatalogState {
   loaded: boolean
 
   // Actions
-  load: () => Promise<void>
+  load: (directory?: string) => Promise<void>
   setAgent: (name: string) => void
   setModel: (selection: ModelSelection | null) => void
   setVariant: (variant: string | null) => void
   cycleAgent: (direction?: 1 | -1) => void
 }
 
-// Single in-flight guard: concurrent load() calls (app start, tab screen,
-// session-screen fallback) share one request round instead of triple-firing.
+// Single in-flight guard, keyed by directory: concurrent load() calls for the
+// SAME target (app start, tab screen, session-screen fallback) share one
+// request round instead of triple-firing; a load for a different directory
+// still runs in parallel so project switches re-fetch promptly.
 let loadInflight: Promise<void> | null = null
+let loadInflightKey = ""
 
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
@@ -61,10 +64,15 @@ export const useCatalog = create<CatalogState>((set, get) => ({
   variant: null,
   loaded: false,
 
-  load: async () => {
-    if (loadInflight) return loadInflight
-    loadInflight = (async () => {
-      const client = useConnections.getState().client
+  load: async (directory) => {
+    const key = directory ?? ""
+    const inflight = loadInflight
+    if (inflight && loadInflightKey === key) return inflight
+    const next = (async () => {
+      const connState = useConnections.getState()
+      const client = directory
+        ? (connState.clientForDirectory(directory) ?? connState.client)
+        : connState.client
       if (!client) return
 
       const [agentResult, commandResult, providerResult] = await Promise.all([
@@ -106,7 +114,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
 
       // Default agent
       const current = get().agent
-      const agent = current && visible.some((a) => a.name === current) ? current : visible[0]?.name || "build"
+      // Reset a stale agent that doesn't exist in this project (e.g. after
+      // switching projects) instead of keeping a name the server will reject.
+      const agent = current && visible.some((a) => a.name === current) ? current : visible[0]?.name || ""
 
       // Default model: keep valid existing selection; otherwise prefer connected
       // provider defaults, then first connected model; agent model is last fallback.
@@ -130,10 +140,14 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         loaded: true,
       }))
     })()
+    loadInflight = next
+    loadInflightKey = key
     try {
-      await loadInflight
+      await next
     } finally {
-      loadInflight = null
+      // Only clear when this promise is still the tracked one: a load for a
+      // different directory may have replaced it while we were awaiting.
+      if (loadInflight === next) loadInflight = null
     }
   },
 
