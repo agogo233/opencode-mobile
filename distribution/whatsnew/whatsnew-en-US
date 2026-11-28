@@ -1,3 +1,8 @@
-v0.4.27 — Connection probe handles non-ASCII passwords
+v0.5.0 — Built-in Tailscale, session costs, and tappable links
 
-• Adding a connection with a non-ASCII username or password no longer crashes the app — the probe now handles any characters.
+• Built-in Tailscale: reach your opencode server over a tailnet without installing the Tailscale app (direct-connect mode, target allowlist, keyless enrollment).
+• Session cost in dollars shown in the chat header and the session info panel.
+• URLs in messages are tappable, including inside code spans and user text.
+• New sessions start in the server's default directory; directory choice is an advanced option.
+• The connection probe now handles non-ASCII usernames and password (synced from upstream v0.4.27).
+• Voice input works again in release builds.

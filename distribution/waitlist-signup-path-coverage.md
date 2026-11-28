@@ -1,5 +1,7 @@
 # Waitlist signup-path coverage — how much of the install base can't sign up in-app
 
+> **Fork note (2026-11):** The in-app waitlist/Connect flow was removed in this fork. This document is kept for upstream reference only.
+
 _Measured 2026-08-14 for [AGE-61]. Re-run with `node scripts/play-version-share.mjs --github`._
 
 ## The question
