@@ -48,7 +48,8 @@ import {
   type Attachment,
   type MentionItem,
 } from "../../src/components/chat"
-import { useSessions } from "../../src/stores/sessions"
+import { useSessions, pageSize } from "../../src/stores/sessions"
+import { isSessionActuallyIdle } from "../../src/lib/session-status-reconcile"
 import { useShallow } from "zustand/react/shallow"
 import { useEvents, refreshPending } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
@@ -59,6 +60,7 @@ import { detectMentionTrigger, toFileUrl, resolveAbsPath } from "../../src/lib/m
 import { mimeForPath } from "../../src/lib/file-mime"
 import { nameOf } from "../../src/lib/path-utils"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
+import { deriveCompaction } from "../../src/lib/compaction-state"
 import type { Message } from "../../src/lib/sdk"
 import { shouldAutoScroll, shouldShowScrollButton } from "../../src/lib/auto-scroll"
 import { MessageNavigation } from "../../src/lib/message-navigation"
@@ -213,6 +215,57 @@ export default function SessionScreen() {
   const permissions = useEvents(useShallow((s) => (sessionID ? s.permissions[sessionID] : undefined))) || []
   const questions = useEvents(useShallow((s) => (sessionID ? s.questions[sessionID] : undefined))) || []
 
+  // Compaction round states (per round: running/done/failed) and whether a
+  // round is mid-run. compactionIDs rarely changes (a round is created, its
+  // summary settles) — it never moves on streamed tokens, so subscribing here
+  // costs nothing; the parts map is deliberately the one field this screen
+  // still does NOT subscribe to (row-level bubbles own it).
+  const compactionIDs = useSessions((s) => s.compactionIDs)
+  const sessionStatus = useEvents((s) => (sessionID ? s.sessionStatus[sessionID] : undefined))
+  // Unknown status (before the first SSE/resync word) means "assumed active":
+  // a live round is far more likely than a stuck one at that moment, and
+  // "running" is the non-alarming state. A genuinely stuck round corrects to
+  // "failed" as soon as any status event or resync lands idle.
+  const compaction = useMemo(
+    () => deriveCompaction(messages, compactionIDs, sessionStatus ? sessionStatus.type !== "idle" : true),
+    [messages, compactionIDs, sessionStatus],
+  )
+
+  // Unknown-status fallback: a disconnect clears sessionStatus, and a server
+  // that is already idle never re-emits session.status — so without this, a
+  // stuck round (its summary never settled) would show "running" and keep
+  // the compact command disabled until the session's next unrelated
+  // busy -> idle. When the status is unknown and a round is on record, probe
+  // the tail once: the server confirms idle and we record it (the round
+  // flips to "failed"); it confirms busy and we write nothing (the round is
+  // genuinely running). A status event landing while the probe is in flight
+  // wins over the write, same rule as the busy-session resync.
+  useEffect(() => {
+    if (!sessionID || !sessionClient || sessionStatus) return
+    if (!compactionIDs.length) return
+    let cancelled = false
+    sessionClient.session
+      .messages(sessionID, { limit: Math.max(1, pageSize()) })
+      .then((response) => {
+        if (cancelled || !isSessionActuallyIdle((response || []).map((m) => m.info))) return
+        useEvents.setState((state) =>
+          state.sessionStatus[sessionID]
+            ? state
+            : {
+                ...state,
+                sessionStatus: { ...state.sessionStatus, [sessionID]: { type: "idle" } },
+                // Same teardown as the SSE idle handler: drop any stale
+                // status text so the indicator does not linger.
+                statusText: { ...state.statusText, [sessionID]: "" },
+              },
+        )
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [sessionID, sessionClient, sessionStatus, compactionIDs])
+
   const shortDir = getShortDir(currentSession?.directory)
   const [showScrollButton, setShowScrollButton] = useState(false)
 
@@ -286,15 +339,23 @@ export default function SessionScreen() {
   const slashQuery = slashActive ? input.slice(1) : ""
 
   const allCommands = useMemo<SlashCommand[]>(() => {
-    const custom: SlashCommand[] = serverCommands.map((cmd) => ({
-      trigger: cmd.name,
-      title: cmd.name,
-      description: cmd.description,
-      icon: "code-slash-outline",
-      type: "custom",
-    }))
-    return [...custom, ...builtinCommands(t)]
-  }, [serverCommands, i18n.language])
+    // While a compaction round is mid-run the builtin compact is greyed out
+    // so a second round can't be fired before the first settles.
+    const builtin = builtinCommands(t).map((c) =>
+      c.trigger === "compact" ? { ...c, disabled: compaction.anyRunning } : c,
+    )
+    const builtinTriggers = new Set(builtin.map((c) => c.trigger))
+    const custom: SlashCommand[] = serverCommands
+      .filter((cmd) => !builtinTriggers.has(cmd.name))
+      .map((cmd) => ({
+        trigger: cmd.name,
+        title: cmd.name,
+        description: cmd.description,
+        icon: "code-slash-outline",
+        type: "custom",
+      }))
+    return [...custom, ...builtin]
+  }, [serverCommands, i18n.language, compaction.anyRunning])
 
   // --- @-mention (workspace file reference) ---
   const [caretPos, setCaretPos] = useState(0)
@@ -603,18 +664,21 @@ export default function SessionScreen() {
   // MessageBubble's memo then bails on the unchanged rows. Keeping this
   // referentially stable (its deps are all stable callbacks/primitives) lets
   // the reference-preserving diff-merge actually pay off at the list level.
+  // `compaction` is the one object dep: its identity moves when a message or
+  // a round's state changes (rare), never on streamed tokens.
   const renderMessage = useCallback(
     ({ item }: { item: { message: Message } }) => (
       <MessageRow>
         <MessageBubble
           message={item.message}
+          compaction={compaction.byID[item.message.id]}
           isDark={isDark}
           onSelectText={openSelectTextSheet}
           onEdit={startEditFlow}
         />
       </MessageRow>
     ),
-    [isDark, openSelectTextSheet, startEditFlow],
+    [isDark, openSelectTextSheet, startEditFlow, compaction],
   )
 
   // Re-select on every focus, not just mount. currentSession/messages/
@@ -670,6 +734,9 @@ export default function SessionScreen() {
             cycleAgent()
             return
           case "compact":
+            // A round already running is greyed in the pickers; this guard
+            // keeps the handler safe for any caller that bypasses them.
+            if (compaction.anyRunning) return
             if (!currentSession || !sessionClient) return
             if (!model) {
               Alert.alert(t("session.slash.compact.title"), t("session.alerts.modelRequired"))
@@ -688,7 +755,7 @@ export default function SessionScreen() {
       setInput(`/${cmd.trigger} `)
       chatInputRef.current?.focus()
     },
-    [router, cycleAgent, currentSession, model, sessionClient, t],
+    [router, cycleAgent, currentSession, model, sessionClient, t, compaction.anyRunning],
   )
 
   // --- Image picking ---

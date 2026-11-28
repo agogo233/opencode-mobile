@@ -72,6 +72,9 @@ export interface Message {
   // Assistant message fields
   modelID?: string
   providerID?: string
+  // True on the assistant message that summarizes a compaction round
+  // (the child of the user message carrying the compaction part).
+  summary?: boolean
   cost?: number
   tokens?: {
     input: number

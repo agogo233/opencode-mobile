@@ -22,6 +22,15 @@ function parseMessages(response: MessageWithParts[]): { messages: Message[]; par
   return { messages, parts }
 }
 
+// Message IDs that carry a compaction part (the user-side marker of a
+// compaction round). Re-derived from the parts map at every point that
+// (re)builds it, so the field can't drift from the transcript it describes.
+// The session screen subscribes to this rarely-changing field instead of the
+// whole parts map, which would wake it on every streamed token.
+export function compactionIDsOf(parts: Record<string, Part[]>): string[] {
+  return Object.keys(parts).filter((id) => (parts[id] || []).some((p) => p.type === "compaction"))
+}
+
 export function pageSize(): number {
   return useSettings.getState().pageSize
 }
@@ -31,6 +40,10 @@ interface SessionsState {
   currentSession: Session | null
   messages: Message[]
   parts: Record<string, Part[]>
+  // Message IDs (current session only) that carry a compaction part.
+  // Rarely changing — it moves when a compaction round is created or its
+  // messages are removed, never on streamed tokens.
+  compactionIDs: string[]
   isLoading: boolean
   // Per-session optimistic sending flag — bridging gap between user tap and SSE busy
   sending: Record<string, boolean>
@@ -101,6 +114,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   currentSession: null,
   messages: [],
   parts: {},
+  compactionIDs: [],
   isLoading: false,
   sending: {},
   loadingMore: false,
@@ -213,6 +227,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         currentSession: session,
         messages,
         parts,
+        compactionIDs: compactionIDsOf(parts),
         isLoading: false,
         // A full page means there are probably more — but only for a cold load.
         // A warm re-focus merges into history the user may have already fully
@@ -248,6 +263,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       set({
         messages,
         parts,
+        compactionIDs: compactionIDsOf(parts),
         loadingMore: false,
         hasMore: false, // We loaded everything
       })
@@ -273,6 +289,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         currentSession: created,
         messages: [],
         parts: {},
+        compactionIDs: [],
         hasMore: false,
         loadingMore: false,
       })
@@ -298,6 +315,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         currentSession: state.currentSession?.id === sessionID ? null : state.currentSession,
         messages: state.currentSession?.id === sessionID ? [] : state.messages,
         parts: state.currentSession?.id === sessionID ? {} : state.parts,
+        compactionIDs: state.currentSession?.id === sessionID ? [] : state.compactionIDs,
       }))
     } catch (error) {
       set({ error: "errors.deleteSession" })
@@ -424,6 +442,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
       set({
         messages,
         parts,
+        compactionIDs: compactionIDsOf(parts),
         // A paged refresh only ever touches the newest window. If it appended
         // messages the user hasn't loaded yet (a long task finished while the
         // app was away and added more than a page), the gap between the loaded
@@ -538,6 +557,11 @@ export const useSessions = create<SessionsState>((set, get) => ({
             return state.isLoading ? { isLoading: false } : { parts: state.parts }
           }
 
+          // A compaction part marks its user message as a compaction round;
+          // record the marker as the part lands (the part map above already
+          // holds it, the screen reads the IDs field, not the part map).
+          const marksRound = part.type === "compaction" && !state.compactionIDs.includes(part.messageID)
+
           return {
             parts: {
               ...state.parts,
@@ -545,6 +569,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
                 ? messageParts.map((p) => (p.id === part.id ? part : p))
                 : [...messageParts, part],
             },
+            compactionIDs: marksRound ? [...state.compactionIDs, part.messageID] : state.compactionIDs,
             // See message.updated above — a live part update is just as
             // much proof of life as a message update.
             isLoading: false,
@@ -559,6 +584,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
         set((state) => ({
           messages: state.messages.filter((m) => m.id !== messageID),
           parts: Object.fromEntries(Object.entries(state.parts).filter(([k]) => k !== messageID)),
+          compactionIDs: (state.parts[messageID] || []).some((p) => p.type === "compaction")
+            ? state.compactionIDs.filter((id) => id !== messageID)
+            : state.compactionIDs,
         }))
         break
       }

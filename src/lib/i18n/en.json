@@ -513,6 +513,11 @@
       "retrying": "Retrying (attempt {{attempt}})...",
       "working": "Working..."
     },
+    "compaction": {
+      "running": "Compacting history…",
+      "done": "History compacted",
+      "failed": "Compaction incomplete"
+    },
     "slashPopover": {
       "customBadge": "cmd"
     },

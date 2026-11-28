@@ -54,6 +54,15 @@ test("both transports implement compact", () => {
   )
 })
 
+test("custom commands dedupe against builtin triggers (v1 /command exposes /compact)", () => {
+  const screen = readScreen()
+  assert.ok(screen.includes("builtinTriggers"), "must compute the builtin trigger set for dedupe")
+  assert.ok(
+    screen.includes(".filter((cmd) => !builtinTriggers.has(cmd.name))"),
+    "custom commands must drop server copies of builtin triggers",
+  )
+})
+
 test("session screen reloads the catalog when it was never loaded", () => {
   const screen = readScreen()
   assert.ok(screen.includes("!catalog.loaded"), "catalog fallback must check loaded")
@@ -70,4 +79,22 @@ test("i18n catalogs carry every new key in both languages", () => {
     assert.ok(catalog.session.alerts.compactFailed, `${rel} session.alerts.compactFailed`)
     assert.ok(catalog.chat.commandPicker.title, `${rel} chat.commandPicker.title`)
   }
+  // The compaction indicator copy exists in all three shipped locales.
+  for (const rel of ["../../lib/i18n/en.json", "../../lib/i18n/zh-Hans.json", "../../lib/i18n/ru.json"]) {
+    const catalog = JSON.parse(read(rel))
+    for (const state of ["running", "done", "failed"]) {
+      assert.ok(catalog.chat.compaction?.[state], `${rel} chat.compaction.${state}`)
+    }
+  }
+})
+
+test("a running compaction round disables the compact command end to end", () => {
+  const picker = read("CommandPicker.tsx")
+  const popover = read("SlashPopover.tsx")
+  const screen = readScreen()
+  assert.ok(popover.includes("disabled?: boolean"), "SlashCommand must carry the disabled flag")
+  assert.ok(picker.includes("disabled={item.disabled}"), "sheet rows must be non-pressable when disabled")
+  assert.ok(picker.includes("if (cmd.disabled) return"), "selecting a disabled row is a no-op")
+  assert.ok(screen.includes("disabled: compaction.anyRunning"), "compact is greyed out while a round runs")
+  assert.ok(screen.includes("if (compaction.anyRunning) return"), "the handler refuses a second round")
 })

@@ -513,6 +513,11 @@
       "retrying": "正在重试（第 {{attempt}} 次）...",
       "working": "处理中..."
     },
+    "compaction": {
+      "running": "正在压缩历史…",
+      "done": "历史已压缩",
+      "failed": "压缩未完成"
+    },
     "slashPopover": {
       "customBadge": "命令"
     },

@@ -9,6 +9,9 @@ export interface SlashCommand {
   description?: string
   icon: string
   type: "builtin" | "custom"
+  // Unavailable right now (e.g. a compaction round is already running).
+  // Rendered greyed out and non-pressable.
+  disabled?: boolean
 }
 
 interface Props {
@@ -31,7 +34,12 @@ export function SlashPopover({ query, commands, isDark, onSelect }: Props) {
     <View style={[s.popover, isDark && s.popoverDark]}>
       <ScrollView keyboardShouldPersistTaps="always" style={s.scroll}>
         {filtered.map((cmd) => (
-          <TouchableOpacity key={cmd.trigger} style={[s.item, isDark && s.itemDark]} onPress={() => onSelect(cmd)}>
+          <TouchableOpacity
+            key={cmd.trigger}
+            style={[s.item, isDark && s.itemDark, cmd.disabled && s.itemDisabled]}
+            disabled={cmd.disabled}
+            onPress={() => onSelect(cmd)}
+          >
             <Ionicons
               name={cmd.icon as any}
               size={18}
@@ -73,6 +81,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
+  itemDisabled: { opacity: 0.4 },
   itemDark: {},
   textCol: { flex: 1 },
   trigger: { fontSize: 14, fontWeight: "600", color: "#0a0a0a" },

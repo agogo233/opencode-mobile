@@ -117,6 +117,11 @@ export interface Message {
   // Assistant message fields
   modelID?: string
   providerID?: string
+  // True on the assistant message that summarizes a compaction round
+  // (the child of the user message carrying the compaction part). Only the
+  // v1 transport populates it — v2 user/assistant shapes drop the marker,
+  // so on v2 the compaction round is not distinguishable from a normal turn.
+  summary?: boolean
   cost?: number
   tokens?: {
     input: number

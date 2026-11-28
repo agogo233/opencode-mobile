@@ -15,6 +15,7 @@ export function CommandPicker({ commands, isDark, onSelect, sheetRef }: Props) {
   const { t } = useTranslation()
 
   const handleSelect = (cmd: SlashCommand) => {
+    if (cmd.disabled) return
     onSelect(cmd)
     sheetRef.current?.close()
   }
@@ -40,7 +41,8 @@ export function CommandPicker({ commands, isDark, onSelect, sheetRef }: Props) {
         keyExtractor={(item: SlashCommand) => `${item.type}-${item.trigger}`}
         renderItem={({ item }: { item: SlashCommand }) => (
           <TouchableOpacity
-            style={[s.row, isDark && s.rowDark]}
+            style={[s.row, isDark && s.rowDark, item.disabled && s.rowDisabled]}
+            disabled={item.disabled}
             onPress={() => handleSelect(item)}
             testID={`command-option-${item.trigger}`}
           >
@@ -88,6 +90,7 @@ const s = StyleSheet.create({
     borderBottomColor: "#e5e5e5",
   },
   rowDark: { borderBottomColor: "#2a2a2a" },
+  rowDisabled: { opacity: 0.4 },
   rowText: { flex: 1 },
   rowName: { fontSize: 15, fontWeight: "600", color: "#0a0a0a" },
   rowDesc: { fontSize: 12, color: "#999999", marginTop: 2 },

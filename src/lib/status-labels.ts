@@ -19,7 +19,10 @@ export const TOOL_STATUS: Record<string, string> = {
   todoread: "Planning...",
 }
 
-export function statusFromPart(part: Part): string {
+export function statusFromPart(part: Part, opts?: { isSummary?: boolean }): string {
+  // Parts streamed by the summary assistant message belong to a compaction
+  // round, not normal work — one label for all of them.
+  if (opts?.isSummary) return "Compacting..."
   if (part.type === "reasoning") return "Thinking..."
   if (part.type === "tool" && part.tool) return TOOL_STATUS[part.tool] || `Running ${part.tool}...`
   if (part.type === "text") return "Writing..."

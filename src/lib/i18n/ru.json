@@ -393,6 +393,11 @@
       "retrying": "Повторная попытка ({{attempt}})...",
       "working": "Работаю..."
     },
+    "compaction": {
+      "running": "Сжатие истории…",
+      "done": "История сжата",
+      "failed": "Сжатие не завершено"
+    },
     "slashPopover": {
       "customBadge": "cmd"
     },

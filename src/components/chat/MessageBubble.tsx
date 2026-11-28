@@ -1,5 +1,5 @@
 import { memo } from "react"
-import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform } from "react-native"
+import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform, ActivityIndicator } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import { Markdown } from "../markdown"
@@ -10,6 +10,7 @@ import { isDeviceLoadableImage } from "../../lib/file-mime"
 import { nameOf } from "../../lib/path-utils"
 import type { Message, Part } from "../../lib/sdk"
 import { hasSelectableContent } from "../../lib/message-text"
+import type { CompactionState } from "../../lib/compaction-state"
 import { useSessions } from "../../stores/sessions"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
@@ -48,6 +49,12 @@ interface Props {
   // if the memo below bails on a stale render.
   onSelectText?: (messageID: string) => void
   onEdit?: (messageID: string) => void
+  // The compaction round this message started (set only on the user message
+  // that carries the compaction part): running = its summary is still being
+  // generated, done = finished, failed = the round never completed. Rendered
+  // as the bubble's own indicator, so a compaction is visible in the
+  // transcript instead of an empty user bubble.
+  compaction?: CompactionState
 }
 
 // TODO: Replace with streamdown-rn once React 19 types PR lands - it has
@@ -74,7 +81,7 @@ function useBubbleParts(messageID: string, provided?: Part[]): Part[] {
 }
 
 export const MessageBubble = memo(
-  function MessageBubble({ message, parts: providedParts, isDark, onSelectText, onEdit }: Props) {
+  function MessageBubble({ message, parts: providedParts, isDark, onSelectText, onEdit, compaction }: Props) {
     const { t } = useTranslation()
     const isUser = message.role === "user"
     const parts = useBubbleParts(message.id, providedParts)
@@ -142,6 +149,27 @@ export const MessageBubble = memo(
             </View>
           )}
         </View>
+
+        {/* Compaction round indicator: this user message is the round's
+            trigger, and it carries no text of its own, so without this the
+            whole round would render as an empty bubble. */}
+        {compaction ? (
+          <View testID="message-compaction-indicator" style={s.compaction}>
+            {compaction === "running" ? (
+              <ActivityIndicator size="small" color={isDark ? "#a78bfa" : "#8b5cf6"} />
+            ) : null}
+            <Text
+              style={[
+                s.compactionText,
+                isDark && s.compactionTextDark,
+                compaction === "done" && [s.compactionMuted, isDark && s.compactionMutedDark],
+                compaction === "failed" && [s.compactionFailed, isDark && s.compactionFailedDark],
+              ]}
+            >
+              {t(`chat.compaction.${compaction}`)}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Image attachments */}
         {imageParts.length > 0 && (
@@ -228,7 +256,7 @@ export const MessageBubble = memo(
   (prev, next) => {
     // Only re-render if message content actually changed
     // This prevents completed messages from re-rendering during streaming.
-    // The store replaces changed parts/messages with NEW object references,
+    // The store replaces changed messages/parts with NEW object references,
     // so a reference-equality sweep over every part catches every real change
     // (including tool parts, which have no `.text`) while still skipping
     // unchanged (completed) messages during other messages' streaming.
@@ -236,6 +264,9 @@ export const MessageBubble = memo(
     if (prev.isDark !== next.isDark) return false
     if (prev.onSelectText !== next.onSelectText) return false
     if (prev.onEdit !== next.onEdit) return false
+    // The compaction indicator flips running -> done/failed when the summary
+    // settles, long after the message itself stopped changing.
+    if (prev.compaction !== next.compaction) return false
     // parts is optional (row-level subscription supplies it when omitted); both
     // sides share the same style here, so undefined == undefined short-circuits.
     const prevParts = prev.parts ?? EMPTY_PARTS
@@ -254,6 +285,19 @@ const s = StyleSheet.create({
   userDark: { backgroundColor: "#1a1a1a" },
   assistant: { backgroundColor: "#f0f0ff" },
   assistantDark: { backgroundColor: "#1a1a2e" },
+
+  compaction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 4,
+  },
+  compactionText: { fontSize: 12, color: "#8b5cf6" },
+  compactionTextDark: { color: "#a78bfa" },
+  compactionMuted: { color: "#999999" },
+  compactionMutedDark: { color: "#666666" },
+  compactionFailed: { color: "#f97316" },
+  compactionFailedDark: { color: "#fb923c" },
 
   header: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   role: { fontSize: 13, fontWeight: "600", color: "#666666" },

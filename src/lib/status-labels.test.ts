@@ -47,3 +47,13 @@ test("every TOOL_STATUS entry is reachable via statusFromPart", () => {
     assert.equal(statusFromPart(part({ type: "tool", tool })), label)
   }
 })
+
+test("parts of a compaction summary show Compacting, whatever their type", () => {
+  for (const t of ["step-start", "reasoning", "text", "step-finish"]) {
+    assert.equal(statusFromPart(part({ type: t }), { isSummary: true }), "Compacting...")
+  }
+})
+
+test("isSummary does not alter the non-summary labels", () => {
+  assert.equal(statusFromPart(part({ type: "reasoning" }), { isSummary: false }), "Thinking...")
+})

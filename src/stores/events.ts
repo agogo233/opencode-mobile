@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { useConnections } from "./connections"
-import { useSessions, abortedSessions, scheduleRefreshMessages, pageSize } from "./sessions"
+import { useSessions, abortedSessions, scheduleRefreshMessages, pageSize, compactionIDsOf } from "./sessions"
 import { mergePaged } from "../lib/message-diff-merge"
 import { send as notify } from "../lib/notifications"
 import { sanitizeBody } from "../lib/notify-format"
@@ -274,7 +274,7 @@ async function resyncBusySessions() {
         if (useSessions.getState().currentSession?.id === sessionID) {
           useSessions.setState((state) => {
             const { messages, parts } = mergePaged(state.messages, state.parts, response || [])
-            return { messages, parts }
+            return { messages, parts, compactionIDs: compactionIDsOf(parts) }
           })
         }
       } catch (err) {
@@ -569,8 +569,14 @@ export const useEvents = create<EventsState>((set, get) => ({
               // Update status text from the latest part
               const sessionID = (part as any).sessionID as string
               if (sessionID) {
+                // Parts of a compaction round's summary answer show "Compacting..."
+                // instead of the generic writing/thinking labels. Summary messages
+                // never carry tool parts, so skip the transcript lookup for those.
+                const isSummary =
+                  part.type !== "tool" &&
+                  useSessions.getState().messages.find((m) => m.id === part.messageID)?.summary === true
                 set((state) => ({
-                  statusText: { ...state.statusText, [sessionID]: statusFromPart(part) },
+                  statusText: { ...state.statusText, [sessionID]: statusFromPart(part, { isSummary }) },
                 }))
               }
 

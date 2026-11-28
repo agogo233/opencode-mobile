@@ -92,3 +92,37 @@ test("the session screen wires the buttons to single-implementation handlers", (
   assert.doesNotMatch(src, /setTextSheet\(sheetText\)/)
   assert.equal(src.split("revertToMessage(").length - 1, 1, "the revert flow must exist once, in startEditFlow")
 })
+
+test("the compaction round indicator renders on its trigger bubble and tracks round state", () => {
+  const src = read("chat/MessageBubble.tsx")
+  assert.match(src, /compaction\?: CompactionState/)
+  assert.match(src, /testID="message-compaction-indicator"/)
+  assert.match(src, /t\(`chat\.compaction\.\$\{compaction\}`\)/)
+  // The indicator flips running -> done long after the message content
+  // settled, so the memo comparator must compare the prop or it never updates.
+  assert.match(src, /if \(prev\.compaction !== next\.compaction\) return false/)
+})
+
+test("the session screen feeds per-message compaction state into the bubbles", () => {
+  const src = readFileSync(path.join(here, "..", "..", "app", "session", "[id].tsx"), "utf8")
+  assert.match(src, /deriveCompaction\(messages, compactionIDs,/)
+  assert.match(src, /compaction=\{compaction\.byID\[item\.message\.id\]\}/)
+  // While a round is running, the builtin compact entry is marked disabled and
+  // the handler refuses to fire a second round.
+  assert.match(src, /c\.trigger === "compact" \? \{ \.\.\.c, disabled: compaction\.anyRunning \} : c/)
+  assert.match(src, /if \(compaction\.anyRunning\) return/)
+  // A stuck round must not show "running" forever when the status is unknown
+  // (disconnects clear it and an idle server never re-emits it): probe the
+  // tail and record idle only when the server confirms it.
+  assert.match(src, /isSessionActuallyIdle\(/, "unknown-status fallback must probe the session tail")
+  assert.match(
+    src,
+    /state\.sessionStatus\[sessionID\]\s*\?\s*state/,
+    "a landed status event must win over the probe write",
+  )
+})
+
+test("the busy-session resync keeps compactionIDs in step with the parts merge", () => {
+  const src = readFileSync(path.join(here, "..", "..", "src", "stores", "events.ts"), "utf8")
+  assert.match(src, /return \{ messages, parts, compactionIDs: compactionIDsOf\(parts\) \}/)
+})
