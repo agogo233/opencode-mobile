@@ -272,6 +272,11 @@
   },
   "sessionsList": {
     "untitledSession": "Сессия без названия",
+    "active": {
+      "needsAttention": "Ожидает вашего ответа",
+      "retrying": "Повтор (попытка {{attempt}})...",
+      "working": "Обработка..."
+    },
     "time": {
       "justNow": "Только что",
       "minutesAgo": "{{count}} мин назад",
