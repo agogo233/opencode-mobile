@@ -53,6 +53,14 @@ interface CatalogState {
 // still runs in parallel so project switches re-fetch promptly.
 let loadInflight: Promise<void> | null = null
 let loadInflightKey = ""
+// Directory key -> connection identity that the data was fetched against.
+// Lets repeated load() calls for the same target (app start, tab screen
+// focus, session-screen focus) skip the round-trip and stop clobbering each
+// other's agent/model selection. The identity changes whenever the wire
+// target changes — activating a connection bumps lastConnected, and
+// switchDirectory / connection edits (url, directory) rewrite the record —
+// so cached entries self-invalidate.
+const cachedAs = new Map<string, string>()
 
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
@@ -66,10 +74,15 @@ export const useCatalog = create<CatalogState>((set, get) => ({
 
   load: async (directory) => {
     const key = directory ?? ""
+    const connState = useConnections.getState()
+    const active = connState.activeConnection
+    const identity = active
+      ? `${active.id}:${active.lastConnected ?? 0}:${active.url}:${active.directory ?? ""}`
+      : ""
+    if (identity && cachedAs.get(key) === identity) return
     const inflight = loadInflight
     if (inflight && loadInflightKey === key) return inflight
     const next = (async () => {
-      const connState = useConnections.getState()
       const client = directory
         ? (connState.clientForDirectory(directory) ?? connState.client)
         : connState.client
@@ -139,6 +152,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         variant: sameModel(state.model, model) ? state.variant : null,
         loaded: true,
       }))
+      // Record after (not before) the fetch completes so a broken client or
+      // aborted round-trip is never treated as "already loaded".
+      cachedAs.set(key, identity)
     })()
     loadInflight = next
     loadInflightKey = key
