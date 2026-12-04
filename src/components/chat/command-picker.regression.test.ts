@@ -65,8 +65,8 @@ test("custom commands dedupe against builtin triggers (v1 /command exposes /comp
 
 test("session screen reloads the catalog when it was never loaded", () => {
   const screen = readScreen()
-  assert.ok(screen.includes("!catalog.loaded"), "catalog fallback must check loaded")
-  assert.ok(screen.includes("catalog.load()"), "catalog fallback must call load")
+  assert.ok(screen.includes("!catalogLoaded"), "catalog fallback must check loaded")
+  assert.ok(screen.includes("catalogLoad()"), "catalog fallback must call load")
 })
 
 test("i18n catalogs carry every new key in both languages", () => {

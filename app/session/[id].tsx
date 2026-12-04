@@ -214,8 +214,12 @@ export default function SessionScreen() {
   // Derive sending state for this specific session
   const isSending = useSessions((s) => !!(currentSession && s.sending[currentSession.id]))
 
-  const { authenticateForMessage } = useAuth()
-  const { client, clientForDirectory, activeConnection, currentProject, serverHome } = useConnections()
+  const authenticateForMessage = useAuth((s) => s.authenticateForMessage)
+  const client = useConnections((s) => s.client)
+  const clientForDirectory = useConnections((s) => s.clientForDirectory)
+  const activeConnection = useConnections((s) => s.activeConnection)
+  const currentProject = useConnections((s) => s.currentProject)
+  const serverHome = useConnections((s) => s.serverHome)
 
   // Use directory-aware client for sessions that belong to a project other than the active one
   const sessionClient = useMemo(
