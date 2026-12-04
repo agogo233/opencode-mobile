@@ -236,12 +236,15 @@ export default function SessionScreen() {
   const variant = useCatalog((s) => s.variant)
   const setVariant = useCatalog((s) => s.setVariant)
   const cycleAgent = useCatalog((s) => s.cycleAgent)
+  const setAgent = useCatalog((s) => s.setAgent)
+  const catalogLoaded = useCatalog((s) => s.loaded)
+  const catalogLoad = useCatalog((s) => s.load)
 
   // Fallback catalog load: resuming straight into a chat screen can skip the
   // tab-screen load, which would leave the command list empty forever.
   useEffect(() => {
-    if (client && !catalog.loaded) catalog.load()
-  }, [client, catalog])
+    if (client && !catalogLoaded) catalogLoad()
+  }, [client, catalogLoaded, catalogLoad])
 
   // Permission & question state. useShallow: a foreground resume re-fetches
   // these lists and even the reference-stable store write (see
@@ -2026,7 +2029,7 @@ export default function SessionScreen() {
         agents={agents.filter((a) => a.mode !== "subagent")}
         selected={agent}
         isDark={isDark}
-        onSelect={catalog.setAgent}
+        onSelect={setAgent}
       />
 
       {/* Reasoning effort (variant) picker bottom sheet */}
