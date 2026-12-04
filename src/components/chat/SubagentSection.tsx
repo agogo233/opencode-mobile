@@ -53,10 +53,10 @@ function formatTime(ts: number, t: Translate): string {
 }
 
 function statusLabel(status: ChildStatus, t: Translate): string {
-  if (status === "running") return t("subagents.running")
-  if (status === "done") return t("subagents.done")
-  if (status === "failed") return t("subagents.failed")
-  return t("subagents.idle")
+  if (status === "running") return t("chat.subagents.running")
+  if (status === "done") return t("chat.subagents.done")
+  if (status === "failed") return t("chat.subagents.failed")
+  return t("chat.subagents.idle")
 }
 
 interface RowProps {
@@ -120,11 +120,11 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
   const summary = summarizeChildren(children, sessionStatus, sessionErrors)
   const dotColor = summary.worst === "none" ? null : WORST_DOT_COLORS[summary.worst]
   const detailParts: string[] = []
-  if (summary.running > 0) detailParts.push(`${summary.running} ${t("subagents.running")}`)
-  if (summary.failed > 0) detailParts.push(`${summary.failed} ${t("subagents.failed")}`)
-  if (summary.done > 0) detailParts.push(`${summary.done} ${t("subagents.done")}`)
-  if (summary.idle > 0) detailParts.push(`${summary.idle} ${t("subagents.idle")}`)
-  const detail = detailParts.length > 0 ? detailParts.join(" · ") : t("subagents.done")
+  if (summary.running > 0) detailParts.push(`${summary.running} ${t("chat.subagents.running")}`)
+  if (summary.failed > 0) detailParts.push(`${summary.failed} ${t("chat.subagents.failed")}`)
+  if (summary.done > 0) detailParts.push(`${summary.done} ${t("chat.subagents.done")}`)
+  if (summary.idle > 0) detailParts.push(`${summary.idle} ${t("chat.subagents.idle")}`)
+  const detail = detailParts.length > 0 ? detailParts.join(" · ") : t("chat.subagents.done")
 
   return (
     <View style={[s.container, isDark && s.containerDark]} testID="subagents-section">
@@ -140,13 +140,13 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
           color={isDark ? "#ffffff" : "#0a0a0a"}
         />
         <Text style={[s.headerTitle, isDark && s.textDark]}>
-          {t("subagents.title")} ({summary.total})
+          {t("chat.subagents.title")} ({summary.total})
         </Text>
         {childrenLoading && <ActivityIndicator size="small" color={isDark ? "#ffffff" : "#0a0a0a"} />}
         {summary.total > 0 && dotColor && <View style={[s.dot, { backgroundColor: dotColor }]} />}
         {summary.total > 0 && (
           <Text style={[s.summary, isDark && s.metaDark]} numberOfLines={1}>
-            {t("subagents.summary", { count: summary.total, detail })}
+            {t("chat.subagents.summary", { count: summary.total, detail })}
           </Text>
         )}
       </TouchableOpacity>
@@ -155,16 +155,16 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
         (childrenError ? (
           <View style={s.body}>
             <Text style={[s.bodyText, isDark && s.metaDark]} testID="subagents-error">
-              {t("subagents.loadError")}
+              {t("chat.subagents.loadError")}
             </Text>
             <TouchableOpacity onPress={() => void loadChildren(parentId)} testID="subagents-retry" hitSlop={8}>
-              <Text style={s.retry}>{t("subagents.retry")}</Text>
+              <Text style={s.retry}>{t("chat.subagents.retry")}</Text>
             </TouchableOpacity>
           </View>
         ) : summary.total === 0 && !childrenLoading ? (
           <View style={s.body}>
             <Text style={[s.bodyText, isDark && s.metaDark]} testID="subagents-empty">
-              {t("subagents.none")}
+              {t("chat.subagents.none")}
             </Text>
           </View>
         ) : (
