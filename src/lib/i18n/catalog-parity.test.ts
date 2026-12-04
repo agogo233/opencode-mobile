@@ -1,10 +1,10 @@
 // Guards against locale drift: en.json, zh-Hans.json and ja.json must expose
 // exactly the same set of translation keys, or i18next silently falls back to
 // the key path (en) / nothing sensible (missing copy) at runtime. This fork
-// ships English + Simplified Chinese in lockstep; ja.json arrives from
-// upstream and is held to the same strict parity. ru.json is carried from
-// upstream as a best-effort fallback catalog and is deliberately not held to
-// strict parity.
+// ships English + Simplified Chinese in lockstep; ja.json is translated from
+// en.json on each sync (fork keys included) and held to the same strict
+// parity. ru.json is carried from upstream as a best-effort fallback catalog
+// and is deliberately not held to strict parity.
 // Run with plain `node --test` — no i18next/expo-localization imports needed,
 // same as locale-resolve.test.ts.
 import { test } from "node:test"

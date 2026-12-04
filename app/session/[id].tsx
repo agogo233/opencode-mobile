@@ -62,7 +62,7 @@ import { mimeForPath } from "../../src/lib/file-mime"
 import { nameOf } from "../../src/lib/path-utils"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
 import { deriveCompaction } from "../../src/lib/compaction-state"
-import { isAtBottom, shouldAutoScroll, shouldShowScrollButton, transcriptSignature } from "../../src/lib/auto-scroll"
+import { isAtBottom, shouldAutoScroll, shouldShowScrollButton } from "../../src/lib/auto-scroll"
 import { MessageNavigation } from "../../src/lib/message-navigation"
 import {
   anchorOffsetDelta,
@@ -71,14 +71,9 @@ import {
   indexAtOffset,
   layoutForIndex,
   recordMeasuredHeight,
-  type MessageRow,
+  type MessageRow as LayoutMessageRow,
 } from "../../src/lib/list-layout"
 import type { Message, Part } from "../../src/lib/sdk"
-import {
-  jsKeyboardPaddingApplies,
-  keyboardPadding,
-  keyboardVerticalOffset,
-} from "../../src/lib/keyboard-offset"
 import { composerMaxHeight } from "../../src/lib/session-layout"
 import { sessionCostText } from "../../src/lib/session-cost"
 
@@ -122,7 +117,7 @@ function getShortDir(dir?: string): string | null {
   return parts[parts.length - 1] || null
 }
 
-type Row = MessageRow<Message, Part[]>
+type Row = LayoutMessageRow<Message, Part[]>
 
 // Stable FlatList props (#262): VirtualizedList re-runs its window update
 // whenever a prop changes identity, and per-render literals (inline
@@ -566,7 +561,6 @@ export default function SessionScreen() {
         !revertMessageID || msg.id.startsWith("temp-") || msg.id < revertMessageID,
       ),
     [messages, parts, revertMessageID, rowCache],
-  )
   )
 
   // Stable metrics source for VirtualizedList (#262): prefix-sum offsets
@@ -1239,19 +1233,6 @@ export default function SessionScreen() {
       flatListRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false })
     },
     [],
-  )
-
-  const renderMessage = useCallback(
-    ({ item }: { item: Row }) => (
-      <MessageBubble
-        message={item.message}
-        parts={item.parts}
-        isDark={isDark}
-        onSelectText={openSelectTextSheet}
-        onEdit={startEditFlow}
-      />
-    ),
-    [isDark, openSelectTextSheet, startEditFlow],
   )
 
   // Stable footer element: identity changes only when the loading state
