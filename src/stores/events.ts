@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { useConnections } from "./connections"
-import { useSessions, abortedSessions, scheduleRefreshMessages, pageSize, compactionIDsOf } from "./sessions"
+import { useSessions, abortedSessions, scheduleRefreshMessages, compactionIDsOf } from "./sessions"
 import { mergePaged } from "../lib/message-diff-merge"
 import { send as notify } from "../lib/notifications"
 import { sanitizeBody } from "../lib/notify-format"
@@ -249,12 +249,9 @@ async function resyncBusySessions() {
           : connState.client
         if (!client) return
 
-        // Only the tail matters for the idle check, and a bounded page is all
-        // the merge below needs — fetching the whole timeline here would race
-        // the later foreground refresh and stall returning to the app.
-        const response = await client.session.messages(sessionID, { limit: Math.max(1, pageSize()) })
-        const info = (response || []).map((m) => m.info)
-        if (!isSessionActuallyIdle(info)) return // server says still busy - leave it alone
+        const response = await client.session.messages(sessionID, { limit: 2 })
+        const messages = (response || []).map((m) => m.info)
+        if (!isSessionActuallyIdle(messages)) return // server says still busy - leave it alone
 
         // A fresh session.status event may have landed on the SSE stream
         // while this fetch was in flight — that's authoritative, don't
@@ -584,6 +581,11 @@ export const useEvents = create<EventsState>((set, get) => ({
               break
             }
 
+            case "message.part.delta": {
+              useSessions.getState().handleEvent({ type, properties: props } as any)
+              break
+            }
+
             case "session.updated": {
               const info = props.info as Session | undefined
               if (!info) break
@@ -618,6 +620,34 @@ export const useEvents = create<EventsState>((set, get) => ({
                 if (exists) return {}
                 return { sessions: [info, ...state.sessions] }
               })
+              break
+            }
+
+            case "session.deleted": {
+              // Drop a session deleted elsewhere (another client, the TUI) from
+              // the lists, and close it if it is open. opencode 1.x sends the
+              // whole session in `info`, newer servers only `sessionID`.
+              const info = props.info as Session | undefined
+              const deletedID = info?.id ?? (props.sessionID as string | undefined)
+              if (!deletedID) break
+              useSessions.setState((state) => {
+                const parentID = info?.parentID
+                const children = parentID ? state.childrenByParent[parentID] : undefined
+                return {
+                  sessions: state.sessions.filter((s) => s.id !== deletedID),
+                  ...(parentID && children
+                    ? { childrenByParent: { ...state.childrenByParent, [parentID]: children.filter((s) => s.id !== deletedID) } }
+                    : {}),
+                  ...(state.currentSession?.id === deletedID ? { currentSession: null, messages: [], parts: {} } : {}),
+                }
+              })
+              break
+            }
+
+            case "message.removed": {
+              // useSessions.handleEvent already knows how to drop a message
+              // (e.g. after a revert cleanup) — it just never received it.
+              useSessions.getState().handleEvent({ type, properties: props } as any)
               break
             }
 

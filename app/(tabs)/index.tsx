@@ -139,6 +139,13 @@ type ListRow =
   | { type: "header"; directory: string; shortName: string; count: number; collapsed: boolean }
   | { type: "session"; session: Session }
 
+// Module-level keyExtractor (#262): inline list props change identity per
+// render and re-run VirtualizedList's window update; the session list
+// keeps the same stable shape as the transcript list.
+function rowKeyExtractor(row: ListRow): string {
+  return row.type === "header" ? `dir:${row.directory}` : row.session.id
+}
+
 function GroupHeader({
   row,
   isDark,
@@ -392,6 +399,21 @@ export default function SessionsScreen() {
     [deleteSession, t],
   )
 
+  const renderRow = useCallback(
+    ({ item: row }: { item: ListRow }) =>
+      row.type === "header" ? (
+        <GroupHeader row={row} isDark={isDark} onToggle={() => toggleGroup(row.directory)} />
+      ) : (
+        <SessionItem
+          session={row.session}
+          isDark={isDark}
+          onRename={() => handleRename(row.session)}
+          onDelete={() => handleDelete(row.session)}
+        />
+      ),
+    [isDark, toggleGroup, handleRename, handleDelete],
+  )
+
   const onCreateSession = async () => {
     if (creatingInFlight.current) return
     creatingInFlight.current = true
@@ -629,21 +651,7 @@ export default function SessionsScreen() {
         </View>
       )}
 
-      <FlatList
-        data={rows}
-        keyExtractor={(row) => (row.type === "header" ? `dir:${row.directory}` : row.session.id)}
-        renderItem={({ item: row }) =>
-          row.type === "header" ? (
-            <GroupHeader row={row} isDark={isDark} onToggle={() => toggleGroup(row.directory)} />
-          ) : (
-            <SessionItem
-              session={row.session}
-              isDark={isDark}
-              onRename={() => handleRename(row.session)}
-              onDelete={() => handleDelete(row.session)}
-            />
-          )
-        }
+      <FlatList data={rows} keyExtractor={rowKeyExtractor} renderItem={renderRow}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={isDark ? "#ffffff" : "#0a0a0a"} />
         }

@@ -120,7 +120,11 @@ export default function ConnectionsScreen() {
   const isDark = colorScheme === "dark"
   const { t } = useTranslation()
 
-  const { connections, activeConnection, setActiveConnection, removeConnection } = useConnections()
+  // Selector-narrowed (#262 round 2 sibling sweep).
+  const connections = useConnections((s) => s.connections)
+  const activeConnection = useConnections((s) => s.activeConnection)
+  const setActiveConnection = useConnections((s) => s.setActiveConnection)
+  const removeConnection = useConnections((s) => s.removeConnection)
   const { pageSize, setPageSize } = useSettings()
 
   // Refresh the embedded node status whenever the list is shown — the store's

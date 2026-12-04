@@ -3,7 +3,7 @@
     "name": "OpenCode",
     "slug": "opencode-mobile",
     "version": "0.5.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "opencode",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -35,7 +35,7 @@
     },
     "android": {
       "package": "cc.agentlabs.opencode",
-      "versionCode": 55,
+      "versionCode": 56,
       "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
