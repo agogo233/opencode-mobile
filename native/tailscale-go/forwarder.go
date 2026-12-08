@@ -27,6 +27,9 @@ const (
 	// A first-time keyless enrollment waits for the user to open the approval
 	// URL in the control server's web UI, which can take minutes.
 	enrollmentConnectTimeout = 15 * time.Minute
+	// A restart boots on the same state directory as the node it replaces, so
+	// it first waits (bounded) for that node to finish tearing down.
+	prevServerDrainTimeout = 30 * time.Second
 )
 
 // State is a stable snapshot suitable for exposing to Android bindings.
@@ -69,6 +72,17 @@ type Forwarder struct {
 	phase      string
 	lastErr    string
 	loginURL   string
+	// localAddresses is the node's Tailscale IPs captured once the node is up,
+	// so status reads never touch a live tsnet server. Guarded by mu.
+	localAddresses []string
+	// enrollCancel aborts an in-flight attempt's Up wait so Close can stop a
+	// pending enrollment without touching the server's Start/Up critical
+	// section. Guarded by mu.
+	enrollCancel context.CancelFunc
+	// serverDone is closed once the registered server is fully closed. A
+	// restart waits on it before booting on the shared state directory.
+	// Guarded by mu.
+	serverDone chan struct{}
 	forwards   map[string]*forward
 	// socks is the single loopback SOCKS5 proxy backing the direct-connect
 	// mode, where the app's HTTP stack reaches any tailnet target without
@@ -119,6 +133,7 @@ func (f *Forwarder) Configure(authKey, hostname, stateDir string) error {
 	}
 	f.phase = "configured"
 	f.lastErr = ""
+	f.localAddresses = nil
 	return nil
 }
 
@@ -159,18 +174,19 @@ func (f *Forwarder) SetEphemeral(enabled bool) {
 // take minutes.
 func (f *Forwarder) Connect() (err error) {
 	var server *tsnet.Server
+	var done chan struct{}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("connect tsnet panic: %v", recovered)
-			// Best-effort cleanup of an in-flight server. Note: if the panic
-			// happened while holding f.mu, setError below would deadlock —
-			// the locked sections only do field assignments, so this is
-			// treated as a theoretical case (same as the previous design).
+			wrapped := fmt.Errorf("connect tsnet panic: %v", recovered)
+			// Best-effort cleanup. Note: a panic while holding f.mu would
+			// deadlock here — the locked sections only do field assignments,
+			// so this is treated as a theoretical case.
 			if server != nil {
-				_ = server.Close()
+				err = f.failInFlight(server, done, wrapped)
+			} else {
+				f.setError(wrapped)
+				err = f.redactErr(wrapped)
 			}
-			f.setError(err)
-			err = f.redactErr(err)
 		}
 	}()
 	f.mu.Lock()
@@ -200,6 +216,14 @@ func (f *Forwarder) Connect() (err error) {
 		f.mu.Unlock()
 		return errors.New("forwarder is not configured")
 	}
+	timeout := defaultConnectTimeout
+	// An ephemeral node does not survive going offline, so a persisted marker
+	// says nothing about the current enrollment: always allow the long window.
+	if f.authKey == "" && (f.ephemeral || !f.HasPersistedLogin(f.stateDir)) {
+		timeout = enrollmentConnectTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	server = &tsnet.Server{
 		AuthKey:    f.authKey,
 		ControlURL: f.controlURL,
@@ -209,34 +233,56 @@ func (f *Forwarder) Connect() (err error) {
 		Logf:       f.logf,
 		UserLogf:   f.logf,
 	}
+	done = make(chan struct{})
+	prevDone := f.serverDone
 	// Register the in-flight server right away so a concurrent Close() can
-	// cancel a pending enrollment instead of leaking the tsnet process.
+	// abort a pending enrollment. Close only cancels; this goroutine owns the
+	// server's Start/Up section and tears the server down itself.
 	f.server = server
+	f.serverDone = done
+	f.enrollCancel = cancel
 	f.phase = "connecting"
 	f.lastErr = ""
 	f.loginURL = ""
-	timeout := defaultConnectTimeout
-	// An ephemeral node does not survive going offline, so a persisted marker
-	// says nothing about the current enrollment: always allow the long window.
-	if f.authKey == "" && (f.ephemeral || !f.HasPersistedLogin(f.stateDir)) {
-		timeout = enrollmentConnectTimeout
-	}
+	f.localAddresses = nil
 	f.mu.Unlock()
 
+	// The previous node (if any) is still releasing the shared state
+	// directory; do not boot a second node on it.
+	f.waitServerDrained(prevDone)
+
+	// A Close() may have landed while this attempt waited out the drain; do
+	// not boot a node the user already stopped.
+	f.mu.RLock()
+	aborted := f.server != server
+	f.mu.RUnlock()
+	if aborted {
+		return f.failInFlight(server, done, errors.New("forwarder closed during connect"))
+	}
+
 	if err := applyAndroidDirs(f.stateDir); err != nil {
-		return f.failInFlight(server, err)
+		return f.failInFlight(server, done, err)
 	}
 
 	if err := server.Start(); err != nil {
-		return f.failInFlight(server, fmt.Errorf("start tsnet: %w", err))
+		return f.failInFlight(server, done, fmt.Errorf("start tsnet: %w", err))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	if _, err := server.Up(ctx); err != nil {
-		return f.failInFlight(server, fmt.Errorf("bring tsnet up: %w", err))
+		return f.failInFlight(server, done, fmt.Errorf("bring tsnet up: %w", err))
 	}
 	if err := os.WriteFile(filepath.Join(f.stateDir, persistedLoginMarker), nil, 0o600); err != nil {
-		return f.failInFlight(server, fmt.Errorf("persist tsnet enrollment marker: %w", err))
+		return f.failInFlight(server, done, fmt.Errorf("persist tsnet enrollment marker: %w", err))
+	}
+
+	// Safe here: the node is up and only this goroutine owns the server. A
+	// concurrent Close() sees phase "connecting" and delegates teardown.
+	ip4, ip6 := server.TailscaleIPs()
+	addresses := make([]string, 0, 2)
+	if ip4.IsValid() {
+		addresses = append(addresses, ip4.String())
+	}
+	if ip6.IsValid() {
+		addresses = append(addresses, ip6.String())
 	}
 
 	f.mu.Lock()
@@ -244,26 +290,49 @@ func (f *Forwarder) Connect() (err error) {
 		// A concurrent Close() replaced this attempt while the node was
 		// coming up: report the abort instead of a misleading success.
 		f.mu.Unlock()
-		return errors.New("forwarder closed during connect")
+		return f.failInFlight(server, done, errors.New("forwarder closed during connect"))
 	}
 	f.phase = "connected"
 	f.lastErr = ""
 	f.loginURL = ""
+	f.localAddresses = addresses
+	f.enrollCancel = nil
 	f.mu.Unlock()
 	return nil
+}
+
+// waitServerDrained blocks until the given server finished closing, bounded by
+// prevServerDrainTimeout so a stuck teardown cannot block a restart forever.
+func (f *Forwarder) waitServerDrained(done chan struct{}) {
+	if done == nil {
+		return
+	}
+	timer := time.NewTimer(prevServerDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		log.Printf("tsnet: previous node did not drain within %s; starting anyway", prevServerDrainTimeout)
+	}
 }
 
 // failInFlight tears down a connect attempt that did not reach the connected
 // phase. The forwarder state is only touched when this attempt is still the
 // registered one; a concurrent Close() wins and its outcome is preserved.
-func (f *Forwarder) failInFlight(server *tsnet.Server, wrapped error) error {
+func (f *Forwarder) failInFlight(server *tsnet.Server, done chan struct{}, wrapped error) error {
 	_ = server.Close()
+	if done != nil {
+		close(done)
+	}
 	f.mu.Lock()
 	if f.server == server {
 		f.server = nil
+		f.serverDone = nil
+		f.enrollCancel = nil
 		f.phase = "error"
 		f.lastErr = f.redactLocked(wrapped.Error())
 		f.loginURL = ""
+		f.localAddresses = nil
 	}
 	f.mu.Unlock()
 	return f.redactErr(wrapped)
@@ -490,7 +559,9 @@ func (f *Forwarder) StopAll() {
 	}
 }
 
-// Status returns a copy of the current forwarder state.
+// Status returns a copy of the current forwarder state. It never touches the
+// live tsnet server: addresses are cached at connect time, so a poll during
+// startup, teardown, or a close cannot race the backend's initialization.
 func (f *Forwarder) Status() State {
 	f.mu.RLock()
 	f.forwardMu.RLock()
@@ -503,17 +574,10 @@ func (f *Forwarder) Status() State {
 		LastError:    f.lastErr,
 		LoginURL:     f.loginURL,
 	}
-	server := f.server
-	f.mu.RUnlock()
-	if server != nil {
-		ip4, ip6 := server.TailscaleIPs()
-		if ip4.IsValid() {
-			state.LocalAddresses = append(state.LocalAddresses, ip4.String())
-		}
-		if ip6.IsValid() {
-			state.LocalAddresses = append(state.LocalAddresses, ip6.String())
-		}
+	if len(f.localAddresses) > 0 {
+		state.LocalAddresses = append([]string(nil), f.localAddresses...)
 	}
+	f.mu.RUnlock()
 	return state
 }
 
@@ -556,18 +620,31 @@ func (f *Forwarder) GetTailscaleIPv6() string {
 }
 
 // Close stops all forwards and the loopback SOCKS5 proxy and closes the tsnet
-// server. It is idempotent.
+// server. It is idempotent. An in-flight connect attempt is not closed here:
+// Close aborts its Up wait and the owning connect goroutine tears the server
+// down itself, so Close never enters tsnet's Start/Up critical section.
 func (f *Forwarder) Close() {
 	f.StopSocks5()
 	f.StopAll()
 	f.mu.Lock()
 	server := f.server
+	phase := f.phase
+	cancel := f.enrollCancel
+	done := f.serverDone
 	f.server = nil
+	f.enrollCancel = nil
 	f.phase = "closed"
 	f.loginURL = ""
+	f.localAddresses = nil
 	f.mu.Unlock()
-	if server != nil {
+	if cancel != nil {
+		cancel()
+	}
+	if server != nil && phase != "connecting" {
 		_ = server.Close()
+		if done != nil {
+			close(done)
+		}
 	}
 }
 

@@ -1,9 +1,12 @@
 package mobiletsnet
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"tailscale.com/tsnet"
 )
@@ -278,5 +281,228 @@ func TestSetEphemeral(t *testing.T) {
 	f.SetEphemeral(false)
 	if f.ephemeral {
 		t.Fatal("SetEphemeral(false) did not stick")
+	}
+}
+
+// A status poll while the node is still starting must not touch the live tsnet
+// server: doing so dereferences an uninitialized backend and kills the process.
+func TestStatusWhileConnectingDoesNotReadTsnet(t *testing.T) {
+	f := New()
+	f.mu.Lock()
+	f.server = &tsnet.Server{}
+	f.phase = "connecting"
+	f.mu.Unlock()
+
+	state := f.Status()
+	if state.Phase != "connecting" {
+		t.Fatalf("phase = %q, want connecting", state.Phase)
+	}
+	if len(state.LocalAddresses) != 0 {
+		t.Fatalf("local addresses = %#v, want none while connecting", state.LocalAddresses)
+	}
+}
+
+func TestStatusReturnsCachedAddresses(t *testing.T) {
+	f := New()
+	f.mu.Lock()
+	f.phase = "connected"
+	f.localAddresses = []string{"100.64.0.7", "fd7a::7"}
+	f.mu.Unlock()
+
+	state := f.Status()
+	if len(state.LocalAddresses) != 2 {
+		t.Fatalf("local addresses = %#v, want 2 entries", state.LocalAddresses)
+	}
+	if got := f.GetTailscaleIPv4(); got != "100.64.0.7" {
+		t.Fatalf("ipv4 = %q, want 100.64.0.7", got)
+	}
+	if got := f.GetTailscaleIPv6(); got != "fd7a::7" {
+		t.Fatalf("ipv6 = %q, want fd7a::7", got)
+	}
+	// Callers must not be able to mutate the forwarder's cache.
+	state.LocalAddresses[0] = "mutated"
+	if got := f.GetTailscaleIPv4(); got != "100.64.0.7" {
+		t.Fatalf("ipv4 = %q after caller mutation, want 100.64.0.7", got)
+	}
+}
+
+func TestCloseClearsCachedAddresses(t *testing.T) {
+	f := New()
+	f.mu.Lock()
+	f.phase = "connected"
+	f.localAddresses = []string{"100.64.0.7"}
+	f.mu.Unlock()
+
+	f.Close()
+	if got := f.Status().LocalAddresses; len(got) != 0 {
+		t.Fatalf("local addresses = %#v after Close, want none", got)
+	}
+}
+
+// Close during a pending enrollment must abort the wait but leave the server to
+// its owning connect goroutine, which is the only one allowed to touch the
+// tsnet Start/Up critical section.
+func TestCloseWhileConnectingCancelsWithoutClosing(t *testing.T) {
+	f := New()
+	ctx, cancel := context.WithCancel(context.Background())
+	server := &tsnet.Server{}
+	done := make(chan struct{})
+	f.mu.Lock()
+	f.server = server
+	f.serverDone = done
+	f.enrollCancel = cancel
+	f.phase = "connecting"
+	f.mu.Unlock()
+
+	f.Close()
+
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("Close did not abort the in-flight enrollment")
+	}
+	if got := f.Status().Phase; got != "closed" {
+		t.Fatalf("phase = %q after Close, want closed", got)
+	}
+	select {
+	case <-done:
+		t.Fatal("Close closed the server owned by the connect goroutine")
+	default:
+	}
+	// The drain signal must stay reachable so a restart waits for the owner's
+	// teardown instead of booting a second node on the same state directory.
+	f.mu.RLock()
+	kept := f.serverDone == done
+	f.mu.RUnlock()
+	if !kept {
+		t.Fatal("Close cleared the in-flight drain signal")
+	}
+
+	// The owning goroutine performs the teardown and signals drain.
+	_ = server.Close()
+	close(done)
+	select {
+	case <-done:
+	default:
+		t.Fatal("drain signal missing after owner teardown")
+	}
+}
+
+// A connected Close must keep the drain signal set until the server is actually
+// closed, so a concurrent restart necessarily waits out the teardown.
+func TestCloseOnConnectedKeepsDrainSignal(t *testing.T) {
+	f := New()
+	server := &tsnet.Server{}
+	done := make(chan struct{})
+	f.mu.Lock()
+	f.server = server
+	f.serverDone = done
+	f.phase = "connected"
+	f.mu.Unlock()
+
+	f.Close()
+
+	select {
+	case <-done:
+	default:
+		t.Fatal("Close did not signal the drain after closing the server")
+	}
+	f.mu.RLock()
+	kept := f.serverDone == done
+	f.mu.RUnlock()
+	if !kept {
+		t.Fatal("Close cleared the drain signal before a restart could wait on it")
+	}
+}
+
+func TestFailInFlightSignalsDrain(t *testing.T) {
+	f := New()
+	server := &tsnet.Server{}
+	done := make(chan struct{})
+	f.mu.Lock()
+	f.server = server
+	f.serverDone = done
+	f.phase = "connecting"
+	f.mu.Unlock()
+
+	err := f.failInFlight(server, done, errors.New("boom"))
+	if err == nil {
+		t.Fatal("failInFlight returned nil error")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("failInFlight did not signal drain")
+	}
+	if got := f.Status().Phase; got != "error" {
+		t.Fatalf("phase = %q, want error", got)
+	}
+	f.mu.RLock()
+	registered := f.server != nil || f.serverDone != nil
+	f.mu.RUnlock()
+	if registered {
+		t.Fatal("failed attempt stayed registered")
+	}
+}
+
+// A teardown from an older attempt must not signal the drain of, or unregister,
+// a newer attempt that already took over.
+func TestFailInFlightDisplacedPreservesNewRegistration(t *testing.T) {
+	f := New()
+	oldServer := &tsnet.Server{}
+	oldDone := make(chan struct{})
+	newServer := &tsnet.Server{}
+	newDone := make(chan struct{})
+	f.mu.Lock()
+	f.server = newServer
+	f.serverDone = newDone
+	f.phase = "connecting"
+	f.mu.Unlock()
+
+	_ = f.failInFlight(oldServer, oldDone, errors.New("aborted"))
+	select {
+	case <-oldDone:
+	default:
+		t.Fatal("old attempt drain not signalled")
+	}
+	select {
+	case <-newDone:
+		t.Fatal("displaced teardown signalled the new attempt's drain")
+	default:
+	}
+	f.mu.RLock()
+	sameServer := f.server == newServer
+	sameDone := f.serverDone == newDone
+	f.mu.RUnlock()
+	if !sameServer || !sameDone {
+		t.Fatal("displaced teardown clobbered the new attempt's registration")
+	}
+}
+
+func TestWaitServerDrained(t *testing.T) {
+	f := New()
+
+	f.waitServerDrained(nil)
+
+	done := make(chan struct{})
+	close(done)
+	f.waitServerDrained(done)
+
+	inflight := make(chan struct{})
+	released := make(chan struct{})
+	go func() {
+		f.waitServerDrained(inflight)
+		close(released)
+	}()
+	select {
+	case <-released:
+		t.Fatal("waitServerDrained returned before the drain signal")
+	default:
+	}
+	close(inflight)
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waitServerDrained did not return after the drain signal")
 	}
 }
