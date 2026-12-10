@@ -326,6 +326,10 @@ export const useSessions = create<SessionsState>((set, get) => ({
             return {
               messages: box.outcome.messages,
               parts: box.outcome.parts,
+              // Recompute from the committed (full) parts map: a page that
+              // carries an older compaction round's marker must show up, not
+              // wait for a re-entry that re-derives IDs in selectSession.
+              compactionIDs: compactionIDsOf(box.outcome.parts),
               hasMore: box.outcome.hasMore,
               olderCursor: box.outcome.olderCursor,
               loadingMore: false,
@@ -544,6 +548,10 @@ export const useSessions = create<SessionsState>((set, get) => ({
           return {
             messages: decision.messages,
             parts: decision.parts,
+            // A completed compaction round lands here on the idle refresh:
+            // re-derive its marker so the round shows (and re-taps stay
+            // guarded) without a re-enter of the session.
+            compactionIDs: compactionIDsOf(decision.parts),
             hasMore: decision.hasMore,
             olderCursor: decision.olderCursor,
           }

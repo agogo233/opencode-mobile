@@ -127,6 +127,15 @@ test("the busy-session resync keeps compactionIDs in step with the parts merge",
   assert.match(src, /return \{ messages, parts, compactionIDs: compactionIDsOf\(parts\) \}/)
 })
 
+test("load-older and idle-refresh re-derive compaction markers from the committed parts", () => {
+  // Without these two re-derivations a completed compaction round stayed
+  // invisible (and re-taps unguarded) until the user left and re-entered the
+  // session, because only selectSession used to compute compactionIDs.
+  const src = readFileSync(path.join(here, "..", "..", "src", "stores", "sessions.ts"), "utf8")
+  assert.match(src, /compactionIDs: compactionIDsOf\(box\.outcome\.parts\)/, "load-older commit re-derives markers")
+  assert.match(src, /compactionIDs: compactionIDsOf\(decision\.parts\)/, "idle refresh re-derives markers")
+})
+
 test("the chat composer does not impose a client-side message length cap", () => {
   const src = readFileSync(path.join(here, "..", "..", "app", "session", "[id].tsx"), "utf8")
   const input = src.slice(src.indexOf('testID="chat-message-input"') - 800, src.indexOf('testID="chat-message-input"'))

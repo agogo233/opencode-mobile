@@ -19,6 +19,9 @@ import { streamSseText } from "./sse-xhr"
 import { apiErrorFor } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
+// Type-only: erased at build time, so this adds no runtime cycle with sdk.ts
+// (which pulls this module's createV1Client in the opposite direction).
+import type { FileContent, GitFileStatus } from "./sdk"
 
 export { ApiAuthError, isAuthError } from "./api-error"
 
@@ -391,6 +394,38 @@ export function createV1Client(config: ClientConfig) {
       list: (params: { path?: string } = {}) => {
         const query = new URLSearchParams({ path: params.path ?? "." })
         return request<FileEntry[]>(config, `/file?${query.toString()}`)
+      },
+      // File-content read. The v1 line predates the /file/content route the
+      // v2 rewrite added, so on most v1 servers this 404s — file-preview's
+      // catch turns that ApiError into a "read failed" state instead of the
+      // cast client throwing a synchronous TypeError. If a build does expose
+      // the route it just works.
+      read: async (params: { path: string }): Promise<FileContent> => {
+        const query = new URLSearchParams({ path: params.path })
+        return request<FileContent>(config, `/file/content?${query.toString()}`)
+      },
+      // Server-side filename search for @-mentions. Degrades to "no results"
+      // ([]) when the route is missing, matching the v2 404 contract.
+      searchFiles: async (params: { query: string; limit?: number }): Promise<string[]> => {
+        const q = new URLSearchParams({ query: params.query, type: "file" })
+        if (params.limit) q.set("limit", String(params.limit))
+        try {
+          return await request<string[]>(config, `/find/file?${q.toString()}`)
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) return []
+          throw err
+        }
+      },
+      // Git status of the working tree for the browser's change dots. Resolves
+      // to null when the route is missing so the browser omits the dots
+      // (same convention as v2); other errors propagate.
+      status: async (): Promise<GitFileStatus[] | null> => {
+        try {
+          return await request<GitFileStatus[]>(config, "/file/status")
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) return null
+          throw err
+        }
       },
       // Enumerate the server's filesystem roots (mounted drives, home dir)
       // to seed the directory browser's pinned top-level entries. Resolves
