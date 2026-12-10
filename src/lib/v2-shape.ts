@@ -87,6 +87,12 @@ export interface V2Message {
   tokens?: V2Tokens
   error?: { message?: string; data?: { message?: string } } & Record<string, unknown>
   outcome?: string
+  // v2 compaction messages (type === "compaction") carry these instead of
+  // the v1 `text`/`summary` marker on a normal assistant message.
+  status?: "running" | "completed" | "failed"
+  summary?: string
+  reason?: "auto" | "manual"
+  parentID?: string
 }
 
 export interface V2PermissionRequest {
@@ -319,15 +325,18 @@ function assistantParts(messageID: string, content: V2AssistantContentPart[] | u
 export function toMessageWithParts(messages: V2Message[]): MessageWithParts[] {
   const out: MessageWithParts[] = []
   for (const m of messages) {
-    // v2 represents a compaction round as its own message type instead of the
-    // v1 `summary: true` marker on an assistant message. Map it back so the
-    // chat can keep the compaction boundary (and running/failed state).
+    // v2 represents a compaction round as its own message type (status:
+    // running/completed/failed, summary text). Map it back to the v1-shaped
+    // summary assistant message so the chat keeps the compaction boundary.
+    // The extra compaction part is the round marker consumed by
+    // compactionIDsOf; parentID links the summary to that round.
     if (m.type === "compaction") {
       out.push({
         info: {
           id: m.id,
           sessionID: m.sessionID ?? "",
           role: "assistant",
+          parentID: m.parentID ?? m.id,
           summary: true,
           time: { created: m.time?.created ?? 0, completed: m.time?.completed },
           agent: m.agent,
@@ -342,10 +351,15 @@ export function toMessageWithParts(messages: V2Message[]): MessageWithParts[] {
                 cache: m.tokens.cache,
               }
             : undefined,
-          error: m.error ? { message: structuredErrorMessage(m.error) } : undefined,
-          finish: m.finish,
+          error: m.status === "failed" && m.error ? { message: structuredErrorMessage(m.error) } : undefined,
+          // v2 has no finish reason for compaction; synthesize one so
+          // deriveCompaction can tell a completed round from a pending one.
+          finish: m.status === "completed" ? "compaction" : undefined,
         },
-        parts: [{ id: `${m.id}-text-0`, messageID: m.id, type: "text", text: m.text ?? "" }],
+        parts: [
+          { id: `${m.id}-text-0`, messageID: m.id, type: "text", text: m.summary ?? "" },
+          { id: `${m.id}-compaction-0`, messageID: m.id, type: "compaction" },
+        ],
       })
       continue
     }
