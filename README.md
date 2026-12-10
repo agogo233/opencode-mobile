@@ -28,16 +28,18 @@ There are **three working ways** to install OpenCode Mobile today, all for Andro
    ```
    https://dzianisv.github.io/opencode-mobile/fdroid/repo
    ```
-   In the F-Droid app: **Settings → Repositories → + (add)** and paste the URL above. Current version: **v0.5.0**.
+    In the F-Droid app: **Settings → Repositories → + (add)** and paste the URL above.
 
 3. **Direct signed APK** — download the latest release and install it manually:
-   **https://github.com/dzianisv/opencode-mobile/releases/latest**
+    **https://github.com/dzianisv/opencode-mobile/releases/latest**
+
+> This fork builds a signed APK through CI (the "Build Android APK (arm64-v8a)" workflow). The Google Play, F-Droid, and GitHub Release channels above are maintained by the upstream project; this repository does not auto-publish to them.
 
 > iOS is not available (see [Roadmap](#roadmap)). IzzyOnDroid submission is pending.
 
 ### Device requirements
 
-- **Android 7.0 (API 24) or newer.** The minimum SDK is pinned to 24, so Android 11 (API 30) and Android 12 (API 31) devices are fully supported, including phones that never received an update past Android 12.
+- **Android 8.0 (API 26) or newer.** The embedded Tailscale runtime pins the minimum SDK to 26, so Android 11 (API 30) and Android 12 (API 31) devices are fully supported, including phones that never received an update past Android 12.
 - A self-hosted opencode server the phone can reach (see [Quick Start](#quick-start)).
 
 ---
@@ -70,7 +72,7 @@ OpenCode Mobile is a React Native / Expo app that brings the power of the [openc
 
 ## Get OpenCode Mobile
 
-Package: `cc.agentlabs.opencode` · Android only · current version v0.5.0
+Package: `cc.agentlabs.opencode` · Android only · this fork builds an APK via CI
 
 | Channel | Status | How |
 |---|---|---|
@@ -80,7 +82,7 @@ Package: `cc.agentlabs.opencode` · Android only · current version v0.5.0
 | IzzyOnDroid | Submission pending | Not live yet |
 | Apple App Store / iOS | Not available | See [Roadmap](#roadmap) |
 
-> The three live, supported install channels are **Google Play**, the **F-Droid self-hosted repo**, and the **direct signed APK**, all Android. IzzyOnDroid is pending, and there is no iOS build.
+> The three live, supported install channels — **Google Play**, the **F-Droid self-hosted repo**, and the **direct signed APK** — are all Android and are maintained by the upstream project. This fork's CI builds a signed APK for manual install. IzzyOnDroid is pending, and there is no iOS build.
 
 ---
 
