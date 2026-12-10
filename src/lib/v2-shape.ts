@@ -319,6 +319,36 @@ function assistantParts(messageID: string, content: V2AssistantContentPart[] | u
 export function toMessageWithParts(messages: V2Message[]): MessageWithParts[] {
   const out: MessageWithParts[] = []
   for (const m of messages) {
+    // v2 represents a compaction round as its own message type instead of the
+    // v1 `summary: true` marker on an assistant message. Map it back so the
+    // chat can keep the compaction boundary (and running/failed state).
+    if (m.type === "compaction") {
+      out.push({
+        info: {
+          id: m.id,
+          sessionID: m.sessionID ?? "",
+          role: "assistant",
+          summary: true,
+          time: { created: m.time?.created ?? 0, completed: m.time?.completed },
+          agent: m.agent,
+          modelID: m.model?.id,
+          providerID: m.model?.providerID,
+          cost: m.cost,
+          tokens: m.tokens
+            ? {
+                input: m.tokens.input,
+                output: m.tokens.output,
+                reasoning: m.tokens.reasoning,
+                cache: m.tokens.cache,
+              }
+            : undefined,
+          error: m.error ? { message: structuredErrorMessage(m.error) } : undefined,
+          finish: m.finish,
+        },
+        parts: [{ id: `${m.id}-text-0`, messageID: m.id, type: "text", text: m.text ?? "" }],
+      })
+      continue
+    }
     if (m.type === "user") {
       out.push({
         info: {
@@ -358,8 +388,8 @@ export function toMessageWithParts(messages: V2Message[]): MessageWithParts[] {
         parts: assistantParts(m.id, m.content),
       })
     }
-    // idle / agent-switched / model-switched / compaction / system / synthetic
-    // / shell / skill markers carry no chat content - skipped.
+    // idle / agent-switched / model-switched / system / synthetic / shell /
+    // skill markers carry no chat content - skipped. Compaction is mapped above.
   }
   return out
 }

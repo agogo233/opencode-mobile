@@ -368,3 +368,21 @@ test("toProviderCatalog rebuilds the v1 provider/model shape", () => {
   assert.deepEqual(m.variants.high, { reasoningEffort: "high" })
   assert.deepEqual(catalog.default, { prov: "prov/model-a" })
 })
+
+test("v2 compaction messages map to summary assistant messages with text", () => {
+  const out = toMessageWithParts([
+    {
+      id: "cmp_1",
+      sessionID: "ses_1",
+      type: "compaction",
+      time: { created: 10, completed: 11 },
+      text: "Summary of earlier conversation",
+      finish: "compaction",
+    },
+  ])
+  assert.equal(out.length, 1)
+  assert.equal(out[0].info.role, "assistant")
+  assert.equal(out[0].info.summary, true)
+  assert.deepEqual(out[0].parts.map((p) => p.type), ["text"])
+  assert.equal(out[0].parts[0].text, "Summary of earlier conversation")
+})
