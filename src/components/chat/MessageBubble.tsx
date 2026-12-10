@@ -262,8 +262,6 @@ function MessageBubble({
           </View>
         )}
 
-        {/* Reasoning (collapsible) */}
-        {reasoning.length > 0 && <ReasoningBlock text={reasoning} isDark={isDark} />}
         {/* Reasoning (collapsible). In grouped modes the reasoning block
             moves inside the ActivityGroup below the text (issue #320). */}
         {!grouped && reasoning.length > 0 && <ReasoningBlock text={reasoning} isDark={isDark} />}
