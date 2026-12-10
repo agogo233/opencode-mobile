@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, useColorScheme, Platform } fr
 import * as Clipboard from "expo-clipboard"
 import { useTranslation } from "react-i18next"
 import { wideTextSelection } from "../../lib/scroll-config"
+import { boundForDisplay, chunkText, MAX_INITIAL_LINES } from "../../lib/text-bounds"
 
 interface Props {
   code: string
@@ -13,6 +14,7 @@ export function CodeBlock({ code, language }: Props) {
   const { t } = useTranslation()
   const isDark = useColorScheme() === "dark"
   const [copied, setCopied] = useState(false)
+  const [windows, setWindows] = useState(1)
   const sel = wideTextSelection(Platform.OS)
 
   // Cosmetic wrapping: one Text per logical line, so indentation survives and a
@@ -20,10 +22,21 @@ export function CodeBlock({ code, language }: Props) {
   // The clipboard gets `code` — the raw string from the server — so what you
   // paste is byte-identical to what was sent, line breaks and all. Wrapping only
   // exists in the rendering. See ../../lib/scroll-config for why these blocks no
-  // longer scroll horizontally. Memoized on `code` so an unchanged block (the
-  // common case for every code block except the one actively streaming) reuses
-  // the same line array instead of re-splitting on each parent render.
-  const lines = useMemo(() => code.split("\n"), [code])
+  // longer scroll horizontally.
+  //
+  // Bounded measure (issue #335): mounting one Text per line is unbounded in
+  // both directions — a multi-thousand-line block mounts thousands of views,
+  // and one minified line is one huge measure. Bounded mount batch (issue
+  // #345): rows (line × chunk) mount in windows of MAX_INITIAL_LINES —
+  // windowing by lines alone would still mount a 1M-char line's 500 chunk
+  // Texts in one batch. Each "Show more" tap mounts another window instead
+  // of the whole rest. This keeps issue #21's guarantee (no permanent
+  // truncation): every line stays reachable, and Copy still returns the
+  // raw string.
+  // Memoized on `code` so an unchanged block reuses the same rows.
+  const rows = useMemo(() => code.split("\n").flatMap((line, idx) => chunkText(line).map((chunk, chunkIdx) => ({ chunk, idx, chunkIdx }))), [code])
+  const visibleRows = rows.slice(0, MAX_INITIAL_LINES * windows)
+  const remaining = rows.length - visibleRows.length
 
   const copy = async () => {
     try {
@@ -36,20 +49,28 @@ export function CodeBlock({ code, language }: Props) {
   return (
     <View style={[styles.container, isDark && styles.containerDark]}>
       <View style={[styles.header, isDark && styles.headerDark]}>
-        <Text style={[styles.language, isDark && styles.languageDark]}>{language || "code"}</Text>
+        <Text style={[styles.language, isDark && styles.languageDark]}>{boundForDisplay(language || "code", 100)}</Text>
         <TouchableOpacity onPress={copy} hitSlop={8}>
           <Text style={[styles.copyBtn, isDark && styles.copyBtnDark]}>{copied ? t("codeBlock.copied") : t("codeBlock.copy")}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.codeBody} testID="code-block-body">
-        {lines.map((line, idx) => (
+        {visibleRows.map(({ chunk, idx, chunkIdx }) => (
           // An empty Text collapses to zero height, which would eat blank lines
-          // and make pasted-vs-displayed line counts disagree.
-          <Text key={idx} style={[styles.code, isDark && styles.codeDark]} selectable={sel.selectable}>
-            {line.length > 0 ? line : " "}
+          // and make pasted-vs-displayed line counts disagree. chunkText("")
+          // is [""], so the blank-line rule below covers empty lines; a line
+          // longer than the per-Text cap stacks its chunks as sibling Texts
+          // with the same style, so the line still folds inside the block.
+          <Text key={`${idx}-${chunkIdx}`} style={[styles.code, isDark && styles.codeDark]} selectable={sel.selectable}>
+            {chunk.length > 0 ? chunk : " "}
           </Text>
         ))}
       </View>
+      {remaining > 0 && (
+        <TouchableOpacity style={styles.expandBtn} onPress={() => setWindows((w) => w + 1)} testID="code-block-expand" hitSlop={8}>
+          <Text style={[styles.copyBtn, isDark && styles.copyBtnDark]}>{`Show more (${remaining} more)`}</Text>
+        </TouchableOpacity>
+      )}
     </View>
   )
 }
@@ -94,6 +115,11 @@ const styles = StyleSheet.create({
   },
   codeBody: {
     padding: 12,
+  },
+  expandBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: "center",
   },
   code: {
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",

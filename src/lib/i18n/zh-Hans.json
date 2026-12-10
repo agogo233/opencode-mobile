@@ -9,17 +9,100 @@
     "close": "关闭",
     "shareReport": "分享报告"
   },
-  "codeBlock": {
-    "copy": "复制",
-    "copied": "已复制！"
-  },
   "settings": {
     "sections": {
+      "chat": "聊天",
       "security": "安全",
-      "tailscale": "Tailscale",
       "notifications": "通知",
+      "display": "显示",
       "privacy": "隐私",
-      "about": "关于"
+      "about": "关于",
+      "tailscale": "Tailscale"
+    },
+    "chat": {
+      "display": {
+        "label": "聊天显示",
+        "description": "工具活动在会话中的显示方式",
+        "footer": "适用于所有会话。会话数据不会被修改——仅改变显示。",
+        "modes": {
+          "full": {
+            "label": "完整活动",
+            "description": "每个工具调用单独一张卡片，与现在相同"
+          },
+          "compact": {
+            "label": "紧凑",
+            "description": "工具调用折叠为一行，可展开"
+          },
+          "messages": {
+            "label": "仅消息",
+            "description": "只显示消息，活动收在一条小标签后"
+          }
+        }
+      }
+    },
+    "security": {
+      "biometricOpen": {
+        "label": "解锁时需要生物识别",
+        "descriptionEnabled": "使用 Face ID 或 Touch ID 解锁应用",
+        "descriptionUnavailable": "生物识别功能不可用"
+      },
+      "biometricSend": {
+        "label": "发送消息时需要生物识别",
+        "description": "发送消息前需要验证身份"
+      },
+      "lockNow": {
+        "label": "立即锁定应用",
+        "description": "重新打开时需要验证身份"
+      }
+    },
+    "notifications": {
+      "disabledNotice": "通知已在系统层面关闭。请在系统设置中启用通知以接收提醒。"
+    },
+    "display": {
+      "messageTimestamps": {
+        "label": "消息时间戳",
+        "description": "显示每条消息发送的日期和时间"
+      }
+    },
+    "privacy": {
+      "crashReporting": {
+        "label": "崩溃报告与使用分析",
+        "description": "分享匿名崩溃报告（Sentry）和使用分析（PostHog），帮助改进 OpenCode。您分享的诊断报告也会发送至我们的支持收件箱。不包含代码或提示词内容。"
+      },
+      "privacyPolicy": {
+        "label": "隐私政策",
+        "description": "我们收集哪些数据及收集方式"
+      }
+    },
+    "about": {
+      "version": "版本",
+      "github": {
+        "label": "GitHub",
+        "description": "查看源代码"
+      },
+      "docs": {
+        "label": "文档",
+        "description": "了解如何使用 OpenCode"
+      }
+    },
+    "language": {
+      "label": "语言",
+      "title": "选择语言",
+      "system": "跟随系统",
+      "en": "English",
+      "zhHans": "简体中文",
+      "ru": "俄语",
+      "ja": "日语"
+    },
+    "footer": {
+      "appName": "OpenCode Mobile",
+      "tagline": "随时随地连接您的 AI 编程助手"
+    },
+    "alerts": {
+      "privacyNotSavedTitle": "隐私设置未保存",
+      "privacyNotSavedMessage": "本次会话已关闭崩溃报告，但您的选择未能保存。请重试。",
+      "notificationsDisabledTitle": "通知已关闭",
+      "notificationsDisabledMessage": "请在设备设置中为 OpenCode 启用通知以接收提醒。"
     },
     "tailscale": {
       "label": "Tailscale",
@@ -84,58 +167,6 @@
           "moduleUnavailable": "当前平台不支持 Tailscale。"
         }
       }
-    },
-    "security": {
-      "biometricOpen": {
-        "label": "解锁时需要生物识别",
-        "descriptionEnabled": "使用 Face ID 或 Touch ID 解锁应用",
-        "descriptionUnavailable": "生物识别功能不可用"
-      },
-      "biometricSend": {
-        "label": "发送消息时需要生物识别",
-        "description": "发送消息前需要验证身份"
-      },
-      "lockNow": {
-        "label": "立即锁定应用",
-        "description": "重新打开时需要验证身份"
-      }
-    },
-    "notifications": {
-      "disabledNotice": "通知已在系统层面关闭。请在系统设置中启用通知以接收提醒。"
-    },
-    "privacy": {
-      "privacyPolicy": {
-        "label": "隐私政策",
-        "description": "我们收集哪些数据及收集方式"
-      }
-    },
-    "about": {
-      "version": "版本",
-      "github": {
-        "label": "GitHub",
-        "description": "查看源代码"
-      },
-      "docs": {
-        "label": "文档",
-        "description": "了解如何使用 OpenCode"
-      }
-    },
-    "language": {
-      "label": "语言",
-      "title": "选择语言",
-      "system": "跟随系统",
-      "en": "English",
-      "zhHans": "简体中文",
-      "ru": "俄语",
-      "ja": "日语"
-    },
-    "footer": {
-      "appName": "OpenCode Mobile",
-      "tagline": "随时随地连接您的 AI 编程助手"
-    },
-    "alerts": {
-      "notificationsDisabledTitle": "通知已关闭",
-      "notificationsDisabledMessage": "请在设备设置中为 OpenCode 启用通知以接收提醒。"
     }
   },
   "session": {
@@ -152,6 +183,11 @@
       "undo": "撤销",
       "dismiss": "忽略",
       "errorNextAction": "请检查服务器连接，然后重新发送。"
+    },
+    "displayHint": {
+      "message": "新功能：聊天显示模式——工具活动现在可以折叠为一行，长任务更易读。在您切换之前，当前视图保持“完整”。",
+      "tryCompact": "试用紧凑模式",
+      "keepFull": "保持完整"
     },
     "nav": {
       "previous": "上一条",
@@ -276,9 +312,6 @@
         "namePlaceholder": "我的 Mac",
         "passwordIfSetLabel": "密码（如服务器已设置）",
         "passwordPlaceholder": "留空表示无密码",
-        "viaTailscale": "通过内嵌 Tailscale 连接",
-        "viaTailscaleHint": "流量经由 App 内嵌的加密 tailnet 节点 — 无需单独安装 Tailscale App",
-        "tailscaleSetupHint": "请先完成 Tailscale 配置：填写 Auth Key。",
         "usernameHintPrefix": "用户名默认为 ",
         "usernameHintMiddle": "。需要自定义用户名？请使用",
         "usernameHintSuffix": "。",
@@ -291,7 +324,23 @@
         "helpProtocolMiddle": "，除非已配置 TLS，此时请使用 ",
         "helpProtocolSuffix": "。",
         "helpRunningPrefix": "请确保 OpenCode 正在运行：",
-        "advancedLink": "高级选项（隧道、云端、身份验证）"
+        "connectCardTitle": "OpenCode Connect",
+        "connectCardBadge": "即将上线",
+        "connectCardDesc": "将手机桥接到您的 opencode 服务器 — 无需配置隧道或防火墙。一键连接，随时随地。",
+        "advancedLink": "高级选项（隧道、云端、身份验证）",
+        "viaTailscale": "通过内嵌 Tailscale 连接",
+        "viaTailscaleHint": "流量经由 App 内嵌的加密 tailnet 节点 — 无需单独安装 Tailscale App",
+        "tailscaleSetupHint": "请先完成 Tailscale 配置：填写 Auth Key。"
+      },
+      "waitlist": {
+        "successText": "您已加入候补名单 — OpenCode Connect 准备就绪时我们会通过邮件通知您。",
+        "joinButton": "加入候补名单",
+        "alertTitle": "加入候补名单",
+        "queuedText": "已保存在此设备上 — 联网后我们会自动完成注册，你无需再做任何操作。",
+        "emailUsLink": "仍然无法注册？改为给我们发邮件",
+        "emailUsButton": "发送邮件",
+        "queueFailedMessage": "无法连接注册服务，也无法在此设备上保存你的请求。你可以改为给我们发邮件，我们会手动将你加入名单。",
+        "noMailAppMessage": "没有可用的邮件应用。请发送邮件至 support@agentlabs.cc，主题为 \"OpenCode Connect Waitlist\"。"
       },
       "advanced": {
         "backToQuick": "简易模式",
@@ -346,9 +395,6 @@
   },
   "connectionsList": {
     "activeBadge": "当前使用",
-    "tailscaleDown": "Tailscale 已断开",
-    "tailscaleReconnect": "重连",
-    "tailscaleConnecting": "正在通过 Tailscale 建立连接…",
     "lastConnected": "上次连接：{{date}}",
     "actionsAlert": {
       "message": "您想执行什么操作？",
@@ -363,15 +409,13 @@
       "title": "偏好设置",
       "pageSizeLabel": "每页消息数",
       "pageSizeHint": "打开会话时加载的消息数量。数值越小加载越快。"
-    }
+    },
+    "tailscaleDown": "Tailscale 已断开",
+    "tailscaleReconnect": "重连",
+    "tailscaleConnecting": "正在通过 Tailscale 建立连接…"
   },
   "sessionsList": {
     "untitledSession": "未命名会话",
-    "active": {
-      "needsAttention": "等待你的回复",
-      "retrying": "正在重试（第 {{attempt}} 次）...",
-      "working": "处理中..."
-    },
     "time": {
       "justNow": "刚刚",
       "minutesAgo": "{{count}} 分钟前",
@@ -416,6 +460,11 @@
     },
     "renameModal": {
       "title": "重命名会话"
+    },
+    "active": {
+      "needsAttention": "等待你的回复",
+      "retrying": "正在重试（第 {{attempt}} 次）...",
+      "working": "处理中..."
     }
   },
   "notifications": {
@@ -455,24 +504,6 @@
     },
     "channelName": "会话提示与更新"
   },
-  "errors": {
-    "noActiveConnection": "没有活动连接",
-    "noActiveSession": "没有活动会话",
-    "loadSessions": "加载会话失败",
-    "loadSession": "加载会话失败",
-    "createSession": "创建会话失败",
-    "deleteSession": "删除会话失败",
-    "abortSession": "中止会话失败",
-    "refreshMessages": "刷新消息失败",
-    "revertMessage": "回退消息失败",
-    "restoreRevertedMessages": "恢复已回退消息失败",
-    "sessionErrorOccurred": "会话发生错误",
-    "loadConnections": "加载连接失败",
-    "tailscaleUnavailable": "Tailscale 未连接。请先在 设置 → Tailscale 中启动节点。",
-    "authInitFailed": "初始化身份验证失败",
-    "authFailed": "身份验证失败",
-    "authError": "身份验证出错"
-  },
   "errorBoundary": {
     "title": "出现了一些问题",
     "subtitle": "应用遇到了一个意外错误。您可以分享详细报告以帮助我们更快修复。",
@@ -483,6 +514,23 @@
     "shareButton": "分享报告",
     "tryAgainButton": "重试"
   },
+  "telemetryConsent": {
+    "title": "帮助改进 OpenCode？",
+    "body": "分享匿名崩溃报告和使用分析，帮助我们更快地发现并修复问题。您分享的诊断报告也会发送至我们的支持收件箱。绝不包含代码、提示词或服务器地址。",
+    "bullets": {
+      "deviceInfo": "设备型号、系统版本、应用版本",
+      "stackTraces": "崩溃堆栈跟踪（不含变量值）",
+      "usageEvents": "匿名使用事件（打开应用、连接尝试、发送消息）— 发送至 PostHog EU",
+      "noCode": "您的代码、提示词或聊天消息",
+      "noServerUrls": "服务器地址或身份验证令牌"
+    },
+    "privacyLink": "阅读完整隐私政策",
+    "declineA11yLabel": "不用了，拒绝崩溃报告和使用分析",
+    "declineButton": "不用了",
+    "allowA11yLabel": "允许匿名崩溃报告和使用分析",
+    "allowButton": "允许",
+    "footnote": "您可以随时在设置 → 隐私中更改此设置。"
+  },
   "authGate": {
     "title": "OpenCode 已锁定",
     "subtitle": "请验证身份以访问您的会话",
@@ -492,10 +540,6 @@
     "biometricFallback": "使用密码"
   },
   "chat": {
-    "role": {
-      "you": "你",
-      "assistant": "助手"
-    },
     "permissionPrompt": {
       "title": "需要权限",
       "deny": "拒绝",
@@ -514,30 +558,12 @@
       "retrying": "正在重试（第 {{attempt}} 次）...",
       "working": "处理中..."
     },
-    "compaction": {
-      "running": "正在压缩历史…",
-      "done": "历史已压缩",
-      "failed": "压缩未完成"
-    },
     "slashPopover": {
       "customBadge": "命令"
-    },
-    "commandPicker": {
-      "title": "命令"
     },
     "modelPicker": {
       "title": "选择模型",
       "searchPlaceholder": "搜索模型..."
-    },
-    "agentPicker": {
-      "title": "选择代理",
-      "empty": "没有可用代理",
-      "default": "默认"
-    },
-    "mentionPopover": {
-      "searching": "正在搜索文件...",
-      "empty": "没有匹配的文件",
-      "noConnection": "没有活动连接"
     },
     "variantPicker": {
       "title": "推理强度",
@@ -574,6 +600,26 @@
       "patternOnly": "模式：{{pattern}}",
       "patternWithPath": "模式：{{pattern}}，路径：{{path}}"
     },
+    "activityGroup": {
+      "actionOne": "1 个操作",
+      "actions": "{{count}} 个操作",
+      "actionsSoFar": "已完成 {{count}} 个操作",
+      "editOne": "1 次编辑",
+      "edits": "{{count}} 次编辑",
+      "commandOne": "1 条命令",
+      "commands": "{{count}} 条命令",
+      "readOne": "1 次读取",
+      "reads": "{{count}} 次读取",
+      "thinking": "思考",
+      "failed": "{{count}} 个失败",
+      "moreFailures": "另有 {{count}} 个",
+      "failureExit": "{{title}} — 退出码 {{code}}",
+      "failedTitle": "{{title}} 失败",
+      "tapToExpand": "点按展开",
+      "working": "正在工作…",
+      "showMore": "显示更多",
+      "showMoreTools": "显示更多工具调用（还有 {{count}} 个）"
+    },
     "sessionInfo": {
       "noUsageData": "暂无使用数据",
       "loading": "加载中...",
@@ -594,13 +640,13 @@
         "shared": "已分享",
         "yes": "是"
       },
-      "browseFiles": "浏览项目文件",
       "time": {
         "justNow": "刚刚",
         "minutesAgo": "{{count}} 分钟前",
         "hoursAgo": "{{count}} 小时前",
         "daysAgo": "{{count}} 天前"
-      }
+      },
+      "browseFiles": "浏览项目文件"
     },
     "subagents": {
       "title": "子代理",
@@ -612,7 +658,71 @@
       "loadError": "无法加载子代理",
       "retry": "重试",
       "summary": "{{count}} 个子代理 · {{detail}}"
+    },
+    "role": {
+      "you": "你",
+      "assistant": "助手"
+    },
+    "compaction": {
+      "running": "正在压缩历史…",
+      "done": "历史已压缩",
+      "failed": "压缩未完成"
+    },
+    "commandPicker": {
+      "title": "命令"
+    },
+    "agentPicker": {
+      "title": "选择代理",
+      "empty": "没有可用代理",
+      "default": "默认"
+    },
+    "mentionPopover": {
+      "searching": "正在搜索文件...",
+      "empty": "没有匹配的文件",
+      "noConnection": "没有活动连接"
     }
+  },
+  "demo": {
+    "title": "演示",
+    "banner": "演示 — 示例对话，未连接服务器",
+    "ctaTitle": "喜欢这个体验吗？",
+    "ctaSubtitle": "这是一个脚本化的演示。连接您自己的 opencode 服务器即可真正体验。",
+    "connectButton": "连接您自己的服务器",
+    "setupGuideLink": "如何设置服务器",
+    "hostedCtaLink": "没有服务器？加入 OpenCode Connect 候补名单 — 托管，无需搭建"
+  },
+  "update": {
+    "available": "有可用更新",
+    "body": "版本 {{version}} 已发布，你当前使用的是 {{current}}。",
+    "action": "去获取",
+    "dismiss": "暂不",
+    "upToDate": "已是最新",
+    "playAvailable": "新版本正在分阶段推出",
+    "playBody": "版本 {{version}} 正在分阶段推出。当推送到达你的账号时，Play 会提供更新。你当前使用的是 {{current}}。",
+    "playAction": "查看 Play",
+    "playRollingOut": "分阶段推出中"
+  },
+  "codeBlock": {
+    "copy": "复制",
+    "copied": "已复制！"
+  },
+  "errors": {
+    "noActiveConnection": "没有活动连接",
+    "noActiveSession": "没有活动会话",
+    "loadSessions": "加载会话失败",
+    "loadSession": "加载会话失败",
+    "createSession": "创建会话失败",
+    "deleteSession": "删除会话失败",
+    "abortSession": "中止会话失败",
+    "refreshMessages": "刷新消息失败",
+    "revertMessage": "回退消息失败",
+    "restoreRevertedMessages": "恢复已回退消息失败",
+    "sessionErrorOccurred": "会话发生错误",
+    "loadConnections": "加载连接失败",
+    "tailscaleUnavailable": "Tailscale 未连接。请先在 设置 → Tailscale 中启动节点。",
+    "authInitFailed": "初始化身份验证失败",
+    "authFailed": "身份验证失败",
+    "authError": "身份验证出错"
   },
   "fileBrowser": {
     "title": "文件",
@@ -626,13 +736,5 @@
     "readFailed": "无法读取文件",
     "unsupported": "此文件类型不支持预览",
     "truncated": "文件过大，预览已截断"
-  },
-  "demo": {
-    "title": "演示",
-    "banner": "演示 — 示例对话，未连接服务器",
-    "ctaTitle": "喜欢这个体验吗？",
-    "ctaSubtitle": "这是一个脚本化的演示。连接您自己的 opencode 服务器即可真正体验。",
-    "connectButton": "连接您自己的服务器",
-    "setupGuideLink": "如何设置服务器"
   }
 }

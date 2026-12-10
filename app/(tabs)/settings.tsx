@@ -9,6 +9,8 @@ import {
   useColorScheme,
   Linking,
   Alert,
+  Modal,
+  Pressable,
 } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
@@ -27,6 +29,9 @@ import type { Category } from "../../src/lib/notifications"
 import { PRIVACY_POLICY_URL } from "../../src/lib/links"
 import appJson from "../../app.json"
 import type { LocalePreference } from "../../src/lib/i18n/locale-resolve"
+import type { ChatDisplayMode } from "../../src/lib/settings-merge"
+
+const CHAT_DISPLAY_MODES: ChatDisplayMode[] = ["full", "compact", "messages"]
 
 // app.json is the single source of the user-visible version (package.json/gradle
 // are kept in parity by `npm run check:versions`).
@@ -82,8 +87,18 @@ export default function SettingsScreen() {
   const { t } = useTranslation()
 
   const { settings, hasBiometrics, updateSettings, lock } = useAuth()
-  const { notifications, setNotification, locale, setLocale } = useSettings()
+  const {
+    notifications,
+    setNotification,
+    locale,
+    setLocale,
+    chatDisplayMode,
+    setChatDisplayMode,
+    showMessageTimestamps,
+    setShowMessageTimestamps,
+  } = useSettings()
   const tailscale = useTailscale()
+  const [chatDisplayPickerOpen, setChatDisplayPickerOpen] = useState(false)
   const [osGranted, setOsGranted] = useState<boolean | null>(null)
 
   // One status refresh so the Tailscale subtitle is current; the store also
@@ -169,8 +184,41 @@ export default function SettingsScreen() {
     [tailscale, tsConfigured, t],
   )
 
+  const chatDisplayLabels: Record<ChatDisplayMode, { label: string; description: string }> = {
+    full: {
+      label: t("settings.chat.display.modes.full.label"),
+      description: t("settings.chat.display.modes.full.description"),
+    },
+    compact: {
+      label: t("settings.chat.display.modes.compact.label"),
+      description: t("settings.chat.display.modes.compact.description"),
+    },
+    messages: {
+      label: t("settings.chat.display.modes.messages.label"),
+      description: t("settings.chat.display.modes.messages.description"),
+    },
+  }
+
   return (
     <ScrollView style={[styles.container, isDark && styles.containerDark]} contentContainerStyle={styles.content}>
+      <SettingSection title={t("settings.sections.chat")} isDark={isDark}>
+        <SettingRow
+          icon="chatbubbles"
+          label={t("settings.chat.display.label")}
+          description={t("settings.chat.display.description")}
+          isDark={isDark}
+          onPress={() => setChatDisplayPickerOpen(true)}
+          right={
+            <View style={styles.valueWithChevron}>
+              <Text style={[styles.valueText, isDark && styles.metaDark]} testID="chat-display-value">
+                {chatDisplayLabels[chatDisplayMode].label}
+              </Text>
+              <Ionicons name="chevron-forward" size={20} color={isDark ? "#666666" : "#999999"} />
+            </View>
+          }
+        />
+      </SettingSection>
+
       <SettingSection title={t("settings.sections.security")} isDark={isDark}>
         <SettingRow
           icon="finger-print"
@@ -266,6 +314,22 @@ export default function SettingsScreen() {
         )}
       </SettingSection>
 
+      <SettingSection title={t("settings.sections.display")} isDark={isDark}>
+        <SettingRow
+          icon="time-outline"
+          label={t("settings.display.messageTimestamps.label")}
+          description={t("settings.display.messageTimestamps.description")}
+          isDark={isDark}
+          right={
+            <Switch
+              value={showMessageTimestamps}
+              onValueChange={setShowMessageTimestamps}
+              trackColor={{ false: "#767577", true: "#22c55e" }}
+            />
+          }
+        />
+      </SettingSection>
+
       <SettingSection title={t("settings.sections.privacy")} isDark={isDark}>
         <SettingRow
           icon="document-text"
@@ -316,6 +380,48 @@ export default function SettingsScreen() {
         <Text style={[styles.footerText, isDark && styles.metaDark]}>{t("settings.footer.appName")}</Text>
         <Text style={[styles.footerText, isDark && styles.metaDark]}>{t("settings.footer.tagline")}</Text>
       </View>
+
+      {/* Chat display picker sheet (issue #320, S12): tapping an option
+          applies it immediately and dismisses the sheet. */}
+      <Modal
+        visible={chatDisplayPickerOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setChatDisplayPickerOpen(false)}
+      >
+        <Pressable style={styles.pickerBackdrop} onPress={() => setChatDisplayPickerOpen(false)}>
+          <Pressable style={[styles.pickerSheet, isDark && styles.pickerSheetDark]} onPress={() => undefined}>
+            <Text style={[styles.pickerTitle, isDark && styles.textDark]}>{t("settings.chat.display.label")}</Text>
+            {CHAT_DISPLAY_MODES.map((mode) => {
+              const selected = mode === chatDisplayMode
+              return (
+                <TouchableOpacity
+                  key={mode}
+                  style={[styles.pickerOption, selected && styles.pickerOptionSelected, selected && isDark && styles.pickerOptionSelectedDark]}
+                  onPress={() => {
+                    void setChatDisplayMode(mode)
+                    setChatDisplayPickerOpen(false)
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  testID={`chat-display-option-${mode}`}
+                >
+                  <View style={styles.pickerOptionText}>
+                    <Text style={[styles.pickerOptionLabel, isDark && styles.textDark]}>
+                      {chatDisplayLabels[mode].label}
+                    </Text>
+                    <Text style={[styles.pickerOptionDescription, isDark && styles.metaDark]}>
+                      {chatDisplayLabels[mode].description}
+                    </Text>
+                  </View>
+                  {selected && <Ionicons name="checkmark" size={20} color="#8b5cf6" />}
+                </TouchableOpacity>
+              )
+            })}
+            <Text style={[styles.pickerFooter, isDark && styles.metaDark]}>{t("settings.chat.display.footer")}</Text>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </ScrollView>
   )
 }
@@ -400,6 +506,70 @@ const styles = StyleSheet.create({
   },
   metaDark: {
     color: "#888888",
+  },
+  valueWithChevron: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  valueText: {
+    fontSize: 15,
+    color: "#666666",
+  },
+  pickerBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "flex-end",
+  },
+  pickerSheet: {
+    backgroundColor: "#ffffff",
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    padding: 16,
+    paddingBottom: 32,
+  },
+  pickerSheetDark: {
+    backgroundColor: "#1a1a1a",
+  },
+  pickerTitle: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: "#0a0a0a",
+    marginBottom: 12,
+  },
+  pickerOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  pickerOptionSelected: {
+    borderColor: "#8b5cf6",
+    backgroundColor: "#f5f3ff",
+  },
+  pickerOptionSelectedDark: {
+    backgroundColor: "#1a1a2e",
+  },
+  pickerOptionText: {
+    flex: 1,
+  },
+  pickerOptionLabel: {
+    fontSize: 16,
+    color: "#0a0a0a",
+  },
+  pickerOptionDescription: {
+    fontSize: 13,
+    color: "#666666",
+    marginTop: 2,
+  },
+  pickerFooter: {
+    fontSize: 13,
+    color: "#666666",
+    marginTop: 12,
+    textAlign: "center",
   },
   footer: {
     alignItems: "center",

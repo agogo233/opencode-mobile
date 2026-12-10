@@ -56,13 +56,15 @@ import { useEvents, refreshPending } from "../../src/stores/events"
 import { useConnections } from "../../src/stores/connections"
 import { useAuth } from "../../src/stores/auth"
 import { useCatalog } from "../../src/stores/catalog"
+import { useSettings } from "../../src/stores/settings"
 import { useSpeech } from "../../src/lib/speech"
 import { detectMentionTrigger, toFileUrl, resolveAbsPath } from "../../src/lib/mention"
 import { mimeForPath } from "../../src/lib/file-mime"
 import { nameOf } from "../../src/lib/path-utils"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
 import { deriveCompaction } from "../../src/lib/compaction-state"
-import { isAtBottom, shouldAutoScroll, shouldShowScrollButton } from "../../src/lib/auto-scroll"
+import { boundForDisplay, chunkText } from "../../src/lib/text-bounds"
+import { isAtBottom, shouldAutoScroll, shouldShowScrollButton, transcriptSignature } from "../../src/lib/auto-scroll"
 import { MessageNavigation } from "../../src/lib/message-navigation"
 import {
   anchorOffsetDelta,
@@ -76,6 +78,8 @@ import {
 import type { Message, Part } from "../../src/lib/sdk"
 import { composerMaxHeight } from "../../src/lib/session-layout"
 import { sessionCostText } from "../../src/lib/session-cost"
+import { resolveLocale } from "../../src/lib/i18n/locale-resolve"
+import { deviceLocaleTags } from "../../src/lib/i18n/config"
 
 // --- Builtin slash commands ---
 function builtinCommands(t: (key: string) => string): SlashCommand[] {
@@ -147,6 +151,12 @@ export default function SessionScreen() {
   const isDark = colorScheme === "dark"
   const insets = useSafeAreaInsets()
   const { t, i18n } = useTranslation()
+  const { locale, showMessageTimestamps } = useSettings()
+  // Timestamps follow the resolved app locale (same resolution the UI
+  // catalogs use), not the raw device locale: under "system" an unsupported
+  // device tag (fr-FR) or a regional variant (zh-TW, en-GB) must format in
+  // the catalog locale the UI actually renders in.
+  const timestampLocale = resolveLocale(locale, deviceLocaleTags())
 
   const flatListRef = useRef<FlatList<Row>>(null)
   const modelSheetRef = useRef<BottomSheet>(null)
@@ -158,6 +168,25 @@ export default function SessionScreen() {
   const [input, setInput] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [showInfo, setShowInfo] = useState(false)
+
+  // Chat display mode (issue #320): the mode is a global setting; group
+  // expansion lives here in a set keyed by message id so it survives
+  // FlatList cell recycling while scrolling and resets on app restart.
+  // Collapsed is always the initial state in Compact/Messages Only.
+  const chatDisplayMode = useSettings((state) => state.chatDisplayMode)
+  const chatDisplayHintSeen = useSettings((state) => state.chatDisplayHintSeen)
+  const settingsLoaded = useSettings((state) => state.loaded)
+  const setChatDisplayMode = useSettings((state) => state.setChatDisplayMode)
+  const dismissChatDisplayHint = useSettings((state) => state.dismissChatDisplayHint)
+  const [expandedActivity, setExpandedActivity] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleActivity = useCallback((messageID: string) => {
+    setExpandedActivity((prev) => {
+      const next = new Set(prev)
+      if (next.has(messageID)) next.delete(messageID)
+      else next.add(messageID)
+      return next
+    })
+  }, [])
   const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions()
   const [keyboardY, setKeyboardY] = useState<number | null>(null)
 
@@ -880,12 +909,17 @@ export default function SessionScreen() {
           message={item.message}
           compaction={compaction.byID[item.message.id]}
           isDark={isDark}
+          showTimestamp={showMessageTimestamps}
+          timestampLocale={timestampLocale}
           onSelectText={openSelectTextSheet}
           onEdit={startEditFlow}
+          displayMode={chatDisplayMode}
+          activityExpanded={expandedActivity.has(item.message.id)}
+          onToggleActivity={toggleActivity}
         />
       </MessageRow>
     ),
-    [isDark, openSelectTextSheet, startEditFlow, compaction],
+    [isDark, showMessageTimestamps, timestampLocale, openSelectTextSheet, startEditFlow, chatDisplayMode, expandedActivity, toggleActivity, compaction],
   )
 
   // Re-select on every focus, not just mount. currentSession/messages/
@@ -1405,7 +1439,7 @@ export default function SessionScreen() {
   // lands (the header slot then renders an invisible placeholder, #325).
   // A string dep, so the header only reconfigures when the displayed cost
   // changes — not on every streamed token.
-  const costText = useMemo(() => sessionCostText(messages ?? []), [messages])
+  const costText = useMemo(() => sessionCostText(messages ?? [], currentSession?.cost), [messages, currentSession?.cost])
 
   // Header gating (#325, Sentry OPENCODE-MOBILE-6): a native header-config
   // update must never be pushed (a) for a different session than this
@@ -1665,7 +1699,14 @@ export default function SessionScreen() {
             cleared by the next send. */}
         {error && (
           <View style={[s.banner, s.bannerError]}>
-            <Text style={s.bannerText}>{error}</Text>
+            {/* Bounded split rendering (issue #335): the session error
+                string is server-controlled and unbounded; chunks keep each
+                measure bounded. Copy still copies the full raw error. */}
+            {chunkText(error).map((chunk, index) => (
+              <Text key={index} style={s.bannerText}>
+                {chunk}
+              </Text>
+            ))}
             <View style={s.bannerErrorRow}>
               <Text style={[s.bannerText, s.bannerErrorNext]}>{t("session.banners.errorNextAction")}</Text>
               <View style={s.bannerErrorActions}>
@@ -1687,7 +1728,7 @@ export default function SessionScreen() {
               <Text style={s.bannerText}>{t("session.banners.reconnecting", { attempt: reconnectAttempts })}</Text>
               {lastDisconnectReason && (
                 <Text style={[s.bannerText, s.bannerSubText]} numberOfLines={2}>
-                  {t("session.banners.lastError", { error: lastDisconnectReason })}
+                  {t("session.banners.lastError", { error: boundForDisplay(lastDisconnectReason, 1000) })}
                 </Text>
               )}
             </View>
@@ -1734,6 +1775,51 @@ export default function SessionScreen() {
             and never blocks the transcript. */}
         {id ? <SubagentSection parentId={id} isDark={isDark} /> : null}
 
+        {/* One-time chat display hint (issue #320, S13): upgrading installs
+            keep Full; this banner surfaces the new modes once, on the first
+            session-screen open. Any action persists chatDisplayHintSeen, so
+            it never shows again. Fresh installs start on Compact and never
+            see it (their hint flag is already seen). */}
+        {settingsLoaded && !chatDisplayHintSeen && (
+          <View style={[s.banner, s.bannerHint]} testID="chat-display-hint">
+            <View style={s.bannerHintRow}>
+              <Text style={[s.bannerText, s.bannerHintText]}>{t("session.displayHint.message")}</Text>
+              <TouchableOpacity
+                onPress={() => void dismissChatDisplayHint()}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t("common.close")}
+                testID="chat-display-hint-dismiss"
+              >
+                <Ionicons name="close" size={18} color="#ffffff" />
+              </TouchableOpacity>
+            </View>
+            <View style={s.bannerHintActions}>
+              <TouchableOpacity
+                style={s.bannerHintPrimary}
+                onPress={() => {
+                  // Sequential persists: the hint dismissal writes after the
+                  // mode write settles, so the two SecureStore writes never
+                  // race. finally keeps the dismissal unconditional.
+                  void setChatDisplayMode("compact").finally(() => void dismissChatDisplayHint())
+                }}
+                accessibilityRole="button"
+                testID="chat-display-hint-try-compact"
+              >
+                <Text style={s.bannerHintPrimaryText}>{t("session.displayHint.tryCompact")}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.bannerHintSecondary}
+                onPress={() => void dismissChatDisplayHint()}
+                accessibilityRole="button"
+                testID="chat-display-hint-keep-full"
+              >
+                <Text style={s.bannerHintSecondaryText}>{t("session.displayHint.keepFull")}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {isLoading ? (
           <View style={s.loading}>
             <ActivityIndicator size="large" color={isDark ? "#ffffff" : "#0a0a0a"} />
@@ -1754,6 +1840,11 @@ export default function SessionScreen() {
               contentContainerStyle={s.messageList}
               onScroll={handleScroll}
               scrollEventThrottle={100}
+              // Bounded mount batch (issue #345): RN's default mounts 10
+              // rows per batch; with per-row views bounded (text-bounds),
+              // 5 rows keeps the worst-case mount/detach batch near
+              // 5 × MAX_INITIAL_VIEWS instead of twice that.
+              maxToRenderPerBatch={5}
               onEndReached={handleLoadMore}
               onEndReachedThreshold={0.5}
               // No maintainVisibleContentPosition (#262 round 2): its
@@ -1902,8 +1993,7 @@ export default function SessionScreen() {
           >
             <View style={[s.agentDot, { backgroundColor: agentColor }]} />
             <Text style={[s.agentLabel, isDark && s.textWhite]} numberOfLines={1}>
-              {agent || t("chat.agentPicker.default")}
-            </Text>
+              {boundForDisplay(agent || t("chat.agentPicker.default"), 200)}            </Text>
             <Ionicons name="swap-horizontal-outline" size={12} color={isDark ? "#888888" : "#666666"} />
           </TouchableOpacity>
 
@@ -1914,7 +2004,7 @@ export default function SessionScreen() {
           >
             <Ionicons name="hardware-chip-outline" size={14} color={isDark ? "#888888" : "#666666"} />
             <Text style={[s.modelLabel, isDark && s.metaDark]} numberOfLines={1}>
-              {modelLabel}
+              {boundForDisplay(modelLabel, 200)}
             </Text>
           </TouchableOpacity>
 
@@ -1926,7 +2016,7 @@ export default function SessionScreen() {
             >
               <Ionicons name="flash-outline" size={14} color={variant ? "#8b5cf6" : isDark ? "#888888" : "#666666"} />
               <Text style={[s.variantLabel, isDark && s.metaDark, variant && s.variantLabelActive]} numberOfLines={1}>
-                {variant ? variant.charAt(0).toUpperCase() + variant.slice(1) : t("session.toolbar.auto")}
+                {variant ? boundForDisplay(variant.charAt(0).toUpperCase() + variant.slice(1), 200) : t("session.toolbar.auto")}
               </Text>
             </TouchableOpacity>
           )}
@@ -1984,7 +2074,6 @@ export default function SessionScreen() {
               editable={!speech.listening}
               multiline
               scrollEnabled
-              maxLength={10000}
               testID="chat-message-input"
             />
             {/* Stop button: visible the whole time a run is in flight, even
@@ -2346,4 +2435,31 @@ const s = StyleSheet.create({
     justifyContent: "space-between",
   },
   bannerAction: { color: "#93c5fd", fontSize: 13, fontWeight: "700" },
+
+  // One-time chat display hint banner (issue #320, S13)
+  bannerHint: {
+    backgroundColor: "#4c1d95",
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 8,
+    paddingVertical: 10,
+  },
+  bannerHintRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  bannerHintText: { flex: 1, lineHeight: 18 },
+  bannerHintActions: { flexDirection: "row", gap: 8 },
+  bannerHintPrimary: {
+    backgroundColor: "#ffffff",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  bannerHintPrimaryText: { color: "#4c1d95", fontSize: 13, fontWeight: "700" },
+  bannerHintSecondary: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#c4b5fd",
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  bannerHintSecondaryText: { color: "#ede9fe", fontSize: 13, fontWeight: "600" },
 })

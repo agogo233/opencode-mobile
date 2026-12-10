@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 v0.5.0 — Built-in Tailscale, session costs, and tappable links
 
 • Built-in Tailscale: reach your opencode server over a tailnet without installing the Tailscale app (direct-connect mode, target allowlist, keyless enrollment).
@@ -6,3 +7,9 @@ v0.5.0 — Built-in Tailscale, session costs, and tappable links
 • New sessions start in the server's default directory; directory choice is an advanced option.
 • The connection probe now handles non-ASCII usernames and password (synced from upstream v0.4.27).
 • Voice input works again in release builds.
+=======
+v0.4.31 — Faster opening for very large chats
+
+• Fixed freezes when opening very large chats and big tables.
+• Long messages and tables now open faster, with a tap to expand the rest.
+>>>>>>> upstream/main

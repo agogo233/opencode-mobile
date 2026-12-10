@@ -1,15 +1,19 @@
-import { memo } from "react"
+import { memo, useState } from "react"
 import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform, ActivityIndicator } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import { Markdown, LinkifiedText } from "../markdown"
 import { ToolCallCard } from "./ToolCallCard"
 import { ReasoningBlock } from "./ReasoningBlock"
+import { ActivityGroup } from "./ActivityGroup"
 import { FileAttachmentChip } from "./FileAttachmentChip"
 import { isDeviceLoadableImage } from "../../lib/file-mime"
 import { nameOf } from "../../lib/path-utils"
 import type { Message, Part } from "../../lib/sdk"
 import { hasSelectableContent } from "../../lib/message-text"
+import { activityPresentation, summarizeActivity, type ChatDisplayMode } from "../../lib/chat-activity-group"
+import { formatMessageTimestamp } from "../../lib/message-timestamp"
+import { boundForDisplay, chunkText, MAX_INITIAL_CHUNKS, MAX_INITIAL_TOOL_CARDS } from "../../lib/text-bounds"
 import type { CompactionState } from "../../lib/compaction-state"
 import { useSessions } from "../../stores/sessions"
 
@@ -41,6 +45,8 @@ interface Props {
       that already hold the parts (e.g. the demo screen). */
   parts?: Part[]
   isDark: boolean
+  showTimestamp?: boolean
+  timestampLocale?: string
   // Message actions arrive as buttons in the bubble header (see the header
   // comment in the render). There is deliberately no bubble-wide press or
   // long-press: it competed with horizontal scrolling in code blocks and with
@@ -55,6 +61,15 @@ interface Props {
   // as the bubble's own indicator, so a compaction is visible in the
   // transcript instead of an empty user bubble.
   compaction?: CompactionState
+  // Chat display mode (issue #320). "full" is the pre-#320 rendering,
+  // untouched; "compact" folds >= 3 activity parts into one group row;
+  // "messages" folds >= 1 into a chip. Defaults to "full" so callers that
+  // do not pass a mode (the demo screen) render exactly as before.
+  displayMode?: ChatDisplayMode
+  // Activity-group expansion, owned by the session screen in a set keyed by
+  // message id so it survives FlatList cell recycling (issue #320).
+  activityExpanded?: boolean
+  onToggleActivity?: (messageID: string) => void
 }
 
 // TODO: Replace with streamdown-rn once React 19 types PR lands - it has
@@ -81,10 +96,31 @@ function useBubbleParts(messageID: string, provided?: Part[]): Part[] {
 }
 
 export const MessageBubble = memo(
-  function MessageBubble({ message, parts: providedParts, isDark, onSelectText, onEdit, compaction }: Props) {
+function MessageBubble({
+    message,
+    parts: providedParts,
+    isDark,
+    showTimestamp = false,
+    timestampLocale,
+    onSelectText,
+    onEdit,
+    compaction,
+    displayMode = "full",
+    activityExpanded = false,
+    onToggleActivity,
+  }: Props) {
     const { t } = useTranslation()
     const isUser = message.role === "user"
+    // Row-level parts subscription (perf): the row only wakes when its own
+    // parts change, not on every streamed token in the session.
     const parts = useBubbleParts(message.id, providedParts)
+    const timestamp = showTimestamp ? formatMessageTimestamp(message.time.created, timestampLocale) : undefined
+    const [toolWindows, setToolWindows] = useState(1)
+    const [errorWindows, setErrorWindows] = useState(1)
+    // Still streaming (no completion time): render in full — new content
+    // arrives incrementally and the user is watching the tail. Completed
+    // messages window their mount batch (issue #345).
+    const live = !message.time.completed
 
     const textParts = parts.filter((p) => p.type === "text")
     const reasoningParts = parts.filter((p) => p.type === "reasoning")
@@ -94,6 +130,18 @@ export const MessageBubble = memo(
     const fileParts = parts.filter((p) => p.type === "file" && !isDeviceLoadableImage(p))
     const text = textParts.map((p) => p.text).join("\n") || ""
     const reasoning = reasoningParts.map((p) => p.text).join("\n") || ""
+    // Bounded mount batch (issue #345): tool-part count per message is
+    // unbounded (a long agent run carries hundreds), and every card mounted
+    // in one commit. Completed messages mount MAX_INITIAL_TOOL_CARDS
+    // initially; each "Show more" tap mounts another window.
+    const visibleTools = live ? toolParts : toolParts.slice(0, MAX_INITIAL_TOOL_CARDS * toolWindows)
+    // Chat display mode (issue #320): how this message's activity renders.
+    // "direct" is the pre-#320 layout below (reasoning block above the text,
+    // one card per tool) — Full mode always takes it, Compact takes it for
+    // 1-2 activity parts. "group"/"chip" fold reasoning + tools into an
+    // ActivityGroup below the text. User messages never group.
+    const presentation = isUser ? "direct" : activityPresentation(displayMode, summarizeActivity(parts).count)
+    const grouped = presentation === "group" || presentation === "chip"
 
     return (
       <View
@@ -113,8 +161,16 @@ export const MessageBubble = memo(
             color={isUser ? (isDark ? "#ffffff" : "#0a0a0a") : "#8b5cf6"}
           />
           <Text style={[s.role, isUser && s.roleUser, isDark && s.textWhite]}>{isUser ? t("chat.role.you") : t("chat.role.assistant")}</Text>
-          {message.model && <Text style={[s.modelTag, isDark && s.modelTagDark]}>{message.model.modelID}</Text>}
-          {!isUser && message.modelID && <Text style={[s.modelTag, isDark && s.modelTagDark]}>{message.modelID}</Text>}
+          {message.model && (
+            <Text style={[s.modelTag, isDark && s.modelTagDark]} numberOfLines={1}>
+              {boundForDisplay(message.model.modelID, 200)}
+            </Text>
+          )}
+          {!isUser && message.modelID && (
+            <Text style={[s.modelTag, isDark && s.modelTagDark]} numberOfLines={1}>
+              {boundForDisplay(message.modelID, 200)}
+            </Text>
+          )}
           {/* Message actions are taps in a right-aligned group at the end of the
               header row — "Select text" sits immediately left of "Edit". Nothing
               here is a bubble-wide gesture: a long-press on the bubble competed
@@ -170,6 +226,11 @@ export const MessageBubble = memo(
             </Text>
           </View>
         ) : null}
+        {timestamp && (
+          <Text style={[s.timestamp, isDark && s.timestampDark]} testID={`message-timestamp-${message.id}`}>
+            {timestamp}
+          </Text>
+        )}
 
         {/* Image attachments */}
         {imageParts.length > 0 && (
@@ -184,7 +245,7 @@ export const MessageBubble = memo(
                 <Image source={{ uri: fp.url }} style={s.attachedImage} resizeMode="cover" />
                 {fp.filename && (
                   <Text style={[s.imageLabel, isDark && s.imageLabelDark]} numberOfLines={1}>
-                    {fp.filename}
+                    {boundForDisplay(fp.filename, 500)}
                   </Text>
                 )}
               </View>
@@ -203,6 +264,9 @@ export const MessageBubble = memo(
 
         {/* Reasoning (collapsible) */}
         {reasoning.length > 0 && <ReasoningBlock text={reasoning} isDark={isDark} />}
+        {/* Reasoning (collapsible). In grouped modes the reasoning block
+            moves inside the ActivityGroup below the text (issue #320). */}
+        {!grouped && reasoning.length > 0 && <ReasoningBlock text={reasoning} isDark={isDark} />}
 
         {/* Message text */}
         {text.length > 0 &&
@@ -215,14 +279,43 @@ export const MessageBubble = memo(
             <LinkifiedText text={text} style={[s.messageText, isDark && s.textWhite]} selectable={Platform.OS === "ios"} isDark={isDark} />
           ) : (
             <View style={s.markdownWrap}>
-              <Markdown>{text}</Markdown>
+              <Markdown live={live}>{text}</Markdown>
             </View>
           ))}
 
-        {/* Tool calls */}
-        {toolParts.map((tool) => (
-          <ToolCallCard key={tool.id} tool={tool} isDark={isDark} />
-        ))}
+        {/* Tool calls. Grouped modes fold reasoning + tools into one
+            ActivityGroup (issue #320); the direct path below is the
+            pre-#320 rendering, unchanged. */}
+        {grouped ? (
+          <ActivityGroup
+            parts={parts}
+            reasoning={reasoning}
+            toolParts={toolParts}
+            isDark={isDark}
+            variant={presentation === "chip" ? "chip" : "group"}
+            expanded={activityExpanded}
+            onToggle={() => onToggleActivity?.(message.id)}
+            live={live}
+          />
+        ) : (
+          <>
+            {visibleTools.map((tool) => (
+              <ToolCallCard key={tool.id} tool={tool} isDark={isDark} />
+            ))}
+            {visibleTools.length < toolParts.length && (
+              <TouchableOpacity
+                style={s.toolShowMore}
+                onPress={() => setToolWindows((w) => w + 1)}
+                testID="tool-cards-show-more"
+                hitSlop={8}
+              >
+                <Text style={[s.toolShowMoreText, isDark && s.toolShowMoreTextDark]}>
+                  {`Show more tool calls (${toolParts.length - visibleTools.length} more)`}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </>
+        )}
 
         {/* Run-level failure (assistant message carries `error` when the agent
             errored out — provider failure, aborted stream, etc.). Without this
@@ -230,9 +323,22 @@ export const MessageBubble = memo(
             history; the live case is covered by the session error banner. */}
         {message.error?.message && (
           <View style={[s.errorBlock, isDark && s.errorBlockDark]}>
-            <Text style={[s.errorBlockText, isDark && s.errorBlockTextDark]} selectable={Platform.OS === "ios"}>
-              {message.error.message}
-            </Text>
+            {/* Bounded split rendering (issue #335): provider error strings
+                can be arbitrarily long; chunks keep each measure bounded.
+                Bounded mount batch (issue #345): chunks window like the
+                other prose surfaces instead of mounting all at once. */}
+            {chunkText(message.error.message)
+              .slice(0, MAX_INITIAL_CHUNKS * errorWindows)
+              .map((chunk, index) => (
+                <Text key={index} style={[s.errorBlockText, isDark && s.errorBlockTextDark]} selectable={Platform.OS === "ios"}>
+                  {chunk}
+                </Text>
+              ))}
+            {chunkText(message.error.message).length > MAX_INITIAL_CHUNKS * errorWindows && (
+              <TouchableOpacity onPress={() => setErrorWindows((w) => w + 1)} testID="error-show-more" hitSlop={8}>
+                <Text style={[s.toolShowMoreText, isDark && s.toolShowMoreTextDark]}>Show more</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -262,11 +368,19 @@ export const MessageBubble = memo(
     // unchanged (completed) messages during other messages' streaming.
     if (prev.message !== next.message) return false
     if (prev.isDark !== next.isDark) return false
+    if (prev.showTimestamp !== next.showTimestamp) return false
+    if (prev.timestampLocale !== next.timestampLocale) return false
     if (prev.onSelectText !== next.onSelectText) return false
     if (prev.onEdit !== next.onEdit) return false
     // The compaction indicator flips running -> done/failed when the summary
     // settles, long after the message itself stopped changing.
     if (prev.compaction !== next.compaction) return false
+    // Chat display mode + group expansion (issue #320): a mode switch or a
+    // group toggle must re-render even when parts are unchanged. The group
+    // summary itself derives from parts, covered by the sweep below.
+    if ((prev.displayMode ?? "full") !== (next.displayMode ?? "full")) return false
+    if (!!prev.activityExpanded !== !!next.activityExpanded) return false
+    if (prev.onToggleActivity !== next.onToggleActivity) return false
     // parts is optional (row-level subscription supplies it when omitted); both
     // sides share the same style here, so undefined == undefined short-circuits.
     const prevParts = prev.parts ?? EMPTY_PARTS
@@ -303,6 +417,8 @@ const s = StyleSheet.create({
   role: { fontSize: 13, fontWeight: "600", color: "#666666" },
   roleUser: { color: "#0a0a0a" },
   textWhite: { color: "#ffffff" },
+  timestamp: { alignSelf: "flex-end", marginTop: -4, marginBottom: 6, fontSize: 11, color: "#737373" },
+  timestampDark: { color: "#a3a3a3" },
 
   actions: {
     // Pushes the group to the right edge of the header row; the chips inside it
@@ -338,6 +454,9 @@ const s = StyleSheet.create({
 
   messageText: { fontSize: 15, lineHeight: 22, color: "#0a0a0a" },
   markdownWrap: { marginHorizontal: -4 },
+  toolShowMore: { paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
+  toolShowMoreText: { fontSize: 12, color: "#8b5cf6", fontWeight: "600" },
+  toolShowMoreTextDark: { color: "#a78bfa" },
 
   tokens: { fontSize: 11, color: "#999999", marginTop: 8 },
   tokensDark: { color: "#666666" },

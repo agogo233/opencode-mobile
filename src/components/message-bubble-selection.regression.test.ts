@@ -126,3 +126,20 @@ test("the busy-session resync keeps compactionIDs in step with the parts merge",
   const src = readFileSync(path.join(here, "..", "..", "src", "stores", "events.ts"), "utf8")
   assert.match(src, /return \{ messages, parts, compactionIDs: compactionIDsOf\(parts\) \}/)
 })
+
+test("the chat composer does not impose a client-side message length cap", () => {
+  const src = readFileSync(path.join(here, "..", "..", "app", "session", "[id].tsx"), "utf8")
+  const input = src.slice(src.indexOf('testID="chat-message-input"') - 800, src.indexOf('testID="chat-message-input"'))
+  assert.match(input, /multiline/)
+  assert.doesNotMatch(input, /maxLength\s*=/, "the server should decide whether a prompt is too long")
+})
+
+test("the persisted timestamp preference reaches every session message bubble", () => {
+  const session = readFileSync(path.join(here, "..", "..", "app", "session", "[id].tsx"), "utf8")
+  const bubble = read("chat/MessageBubble.tsx")
+  assert.match(session, /showTimestamp=\{showMessageTimestamps\}/)
+  assert.match(session, /timestampLocale=\{timestampLocale\}/)
+  assert.match(bubble, /showTimestamp \? formatMessageTimestamp\(message\.time\.created, timestampLocale\)/)
+  assert.match(bubble, /testID=\{`message-timestamp-\$\{message\.id\}`\}/)
+  assert.match(bubble, /prev\.showTimestamp !== next\.showTimestamp/)
+})

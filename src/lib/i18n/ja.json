@@ -9,17 +9,100 @@
     "close": "閉じる",
     "shareReport": "レポートを共有"
   },
-  "codeBlock": {
-    "copy": "コピー",
-    "copied": "コピーしました！"
-  },
   "settings": {
     "sections": {
+      "chat": "チャット",
       "security": "セキュリティ",
-      "tailscale": "Tailscale",
       "notifications": "通知",
+      "display": "表示",
       "privacy": "プライバシー",
-      "about": "このアプリについて"
+      "about": "このアプリについて",
+      "tailscale": "Tailscale"
+    },
+    "chat": {
+      "display": {
+        "label": "チャット表示",
+        "description": "セッションでのツールアクティビティの表示方法",
+        "footer": "すべてのセッションに適用されます。セッションデータは変更されません — 表示のみです。",
+        "modes": {
+          "full": {
+            "label": "フルアクティビティ",
+            "description": "各ツール呼び出しを従来どおり個別カードで表示"
+          },
+          "compact": {
+            "label": "コンパクト",
+            "description": "ツール呼び出しを折りたたみ可能な1行にグループ化"
+          },
+          "messages": {
+            "label": "メッセージのみ",
+            "description": "メッセージのみ表示。アクティビティはチップの後ろに"
+          }
+        }
+      }
+    },
+    "security": {
+      "biometricOpen": {
+        "label": "起動時に生体認証を要求",
+        "descriptionEnabled": "Face IDまたはTouch IDでアプリのロックを解除します",
+        "descriptionUnavailable": "生体認証は利用できません"
+      },
+      "biometricSend": {
+        "label": "送信時に生体認証を要求",
+        "description": "メッセージを送信する前に認証します"
+      },
+      "lockNow": {
+        "label": "今すぐアプリをロック",
+        "description": "再び開くときに認証が必要になります"
+      }
+    },
+    "notifications": {
+      "disabledNotice": "通知がシステム設定でオフになっています。アラートを受け取るには、設定で通知をオンにしてください。"
+    },
+    "display": {
+      "messageTimestamps": {
+        "label": "メッセージの日時",
+        "description": "各メッセージの送信日時を表示します"
+      }
+    },
+    "privacy": {
+      "crashReporting": {
+        "label": "クラッシュレポートと利用状況の分析",
+        "description": "OpenCodeの改善のため、匿名のクラッシュレポート（Sentry）と利用状況の分析（PostHog）を共有します。共有された診断レポートは、サポート窓口の受信箱にも届きます。コードやプロンプトは含まれません。"
+      },
+      "privacyPolicy": {
+        "label": "プライバシーポリシー",
+        "description": "収集するデータとその方法"
+      }
+    },
+    "about": {
+      "version": "バージョン",
+      "github": {
+        "label": "GitHub",
+        "description": "ソースコードを見る"
+      },
+      "docs": {
+        "label": "ドキュメント",
+        "description": "OpenCodeの使い方を知る"
+      }
+    },
+    "language": {
+      "label": "言語",
+      "title": "言語を選択",
+      "system": "システム設定に従う",
+      "en": "English",
+      "zhHans": "中国語（簡体字）",
+      "ru": "ロシア語",
+      "ja": "日本語"
+    },
+    "footer": {
+      "appName": "OpenCode Mobile",
+      "tagline": "どこからでもAIコーディングアシスタントに接続"
+    },
+    "alerts": {
+      "privacyNotSavedTitle": "プライバシー設定を保存できませんでした",
+      "privacyNotSavedMessage": "このセッションではクラッシュレポートはオフですが、選択内容を保存できませんでした。もう一度お試しください。",
+      "notificationsDisabledTitle": "通知がオフです",
+      "notificationsDisabledMessage": "アラートを受け取るには、端末の設定でOpenCodeの通知をオンにしてください。"
     },
     "tailscale": {
       "label": "Tailscale",
@@ -84,59 +167,6 @@
           "moduleUnavailable": "このプラットフォームでは Tailscale を利用できません。"
         }
       }
-    },
-    "security": {
-      "biometricOpen": {
-        "label": "起動時に生体認証を要求",
-        "descriptionEnabled": "Face IDまたはTouch IDでアプリのロックを解除します",
-        "descriptionUnavailable": "生体認証は利用できません"
-      },
-      "biometricSend": {
-        "label": "送信時に生体認証を要求",
-        "description": "メッセージを送信する前に認証します"
-      },
-      "lockNow": {
-        "label": "今すぐアプリをロック",
-        "description": "再び開くときに認証が必要になります"
-      }
-    },
-    "notifications": {
-      "disabledNotice": "通知がシステム設定でオフになっています。アラートを受け取るには、設定で通知をオンにしてください。"
-    },
-    "privacy": {
-      "privacyPolicy": {
-        "label": "プライバシーポリシー",
-        "description": "収集するデータとその方法"
-      },
-      "crashReporting": {}
-    },
-    "about": {
-      "version": "バージョン",
-      "github": {
-        "label": "GitHub",
-        "description": "ソースコードを見る"
-      },
-      "docs": {
-        "label": "ドキュメント",
-        "description": "OpenCodeの使い方を知る"
-      }
-    },
-    "language": {
-      "label": "言語",
-      "title": "言語を選択",
-      "system": "システム設定に従う",
-      "en": "English",
-      "zhHans": "中国語（簡体字）",
-      "ru": "ロシア語",
-      "ja": "日本語"
-    },
-    "footer": {
-      "appName": "OpenCode Mobile",
-      "tagline": "どこからでもAIコーディングアシスタントに接続"
-    },
-    "alerts": {
-      "notificationsDisabledTitle": "通知がオフです",
-      "notificationsDisabledMessage": "アラートを受け取るには、端末の設定でOpenCodeの通知をオンにしてください。"
     }
   },
   "session": {
@@ -153,6 +183,11 @@
       "undo": "元に戻す",
       "dismiss": "閉じる",
       "errorNextAction": "サーバーとの接続を確認して、もう一度送信してください。"
+    },
+    "displayHint": {
+      "message": "新機能：チャット表示モード — ツールアクティビティを1行に折りたためるようになり、長いタスクが読みやすくなります。切り替えるまで現在の表示はフルのままです。",
+      "tryCompact": "コンパクトを試す",
+      "keepFull": "フルを維持"
     },
     "nav": {
       "previous": "前へ",
@@ -277,9 +312,6 @@
         "namePlaceholder": "自分のMac",
         "passwordIfSetLabel": "パスワード（サーバーで設定している場合）",
         "passwordPlaceholder": "なければ空欄のままにしてください",
-        "viaTailscale": "内蔵 Tailscale 経由で接続",
-        "viaTailscaleHint": "アプリ内蔵の暗号化 tailnet ノード経由で通信します — 別途 Tailscale アプリは不要です",
-        "tailscaleSetupHint": "先に Tailscale を設定してください：認証キーを追加します。",
         "usernameHintPrefix": "ユーザー名の初期値は ",
         "usernameHintMiddle": " です。別のユーザー名を使う場合は、",
         "usernameHintSuffix": "を開いてください。",
@@ -292,7 +324,23 @@
         "helpProtocolMiddle": " を使用してください。TLSを設定している場合は ",
         "helpProtocolSuffix": " を使用してください。",
         "helpRunningPrefix": "OpenCodeが起動していることを確認してください：",
-        "advancedLink": "詳細オプション（トンネル、クラウド、認証）"
+        "connectCardTitle": "OpenCode Connect",
+        "connectCardBadge": "近日公開",
+        "connectCardDesc": "スマートフォンとopencodeサーバーをつなぎます。トンネルやファイアウォールの設定は不要で、どこからでもワンタップで接続できます。",
+        "advancedLink": "詳細オプション（トンネル、クラウド、認証）",
+        "viaTailscale": "内蔵 Tailscale 経由で接続",
+        "viaTailscaleHint": "アプリ内蔵の暗号化 tailnet ノード経由で通信します — 別途 Tailscale アプリは不要です",
+        "tailscaleSetupHint": "先に Tailscale を設定してください：認証キーを追加します。"
+      },
+      "waitlist": {
+        "successText": "登録しました。OpenCode Connectの準備ができたら、メールでお知らせします。",
+        "joinButton": "ウェイトリストに参加",
+        "alertTitle": "ウェイトリストに参加",
+        "queuedText": "この端末に保存しました。オンラインに戻り次第、登録を完了します。操作は不要です。",
+        "emailUsLink": "うまくいきませんか？代わりにメールでご連絡ください",
+        "emailUsButton": "メールを送る",
+        "queueFailedMessage": "登録サービスに接続できず、この端末にもリクエストを保存できませんでした。代わりにメールでご連絡いただければ、こちらで手動で追加します。",
+        "noMailAppMessage": "利用できるメールアプリがありません。件名を \"OpenCode Connect Waitlist\" にして、support@agentlabs.cc 宛にメールしてください。"
       },
       "advanced": {
         "backToQuick": "シンプルモード",
@@ -306,8 +354,7 @@
       "alerts": {
         "enterIp": "パソコンのIPアドレスを入力してください",
         "connectionFailedMessage": "{{summary}}\n\n接続先：{{target}}\nエラー：{{error}}"
-      },
-      "waitlist": {}
+      }
     },
     "edit": {
       "notFound": "接続が見つかりません",
@@ -348,9 +395,6 @@
   },
   "connectionsList": {
     "activeBadge": "使用中",
-    "tailscaleDown": "Tailscale が切断されました",
-    "tailscaleReconnect": "再接続",
-    "tailscaleConnecting": "Tailscale 経由で接続中…",
     "lastConnected": "最終接続：{{date}}",
     "actionsAlert": {
       "message": "どうしますか？",
@@ -365,15 +409,13 @@
       "title": "環境設定",
       "pageSizeLabel": "1ページのメッセージ数",
       "pageSizeHint": "セッションを開くときに読み込むメッセージ数です。少ないほど高速です。"
-    }
+    },
+    "tailscaleDown": "Tailscale が切断されました",
+    "tailscaleReconnect": "再接続",
+    "tailscaleConnecting": "Tailscale 経由で接続中…"
   },
   "sessionsList": {
     "untitledSession": "無題のセッション",
-    "active": {
-      "needsAttention": "返信を待っています",
-      "retrying": "再試行中（{{attempt}} 回目）...",
-      "working": "処理中..."
-    },
     "time": {
       "justNow": "たった今",
       "minutesAgo": "{{count}}分前",
@@ -418,6 +460,11 @@
     },
     "renameModal": {
       "title": "セッション名を変更"
+    },
+    "active": {
+      "needsAttention": "返信を待っています",
+      "retrying": "再試行中（{{attempt}} 回目）...",
+      "working": "処理中..."
     }
   },
   "notifications": {
@@ -457,24 +504,6 @@
     },
     "channelName": "セッションの通知と更新"
   },
-  "errors": {
-    "noActiveConnection": "アクティブな接続がありません",
-    "noActiveSession": "アクティブなセッションがありません",
-    "loadSessions": "セッション一覧の読み込みに失敗しました",
-    "loadSession": "セッションの読み込みに失敗しました",
-    "createSession": "セッションの作成に失敗しました",
-    "deleteSession": "セッションの削除に失敗しました",
-    "abortSession": "セッションの中止に失敗しました",
-    "refreshMessages": "メッセージの更新に失敗しました",
-    "revertMessage": "メッセージの取り消しに失敗しました",
-    "restoreRevertedMessages": "取り消したメッセージの復元に失敗しました",
-    "sessionErrorOccurred": "セッションでエラーが発生しました",
-    "loadConnections": "接続一覧の読み込みに失敗しました",
-    "tailscaleUnavailable": "Tailscale が接続されていません。接続前に 設定 → Tailscale でノードを起動してください。",
-    "authInitFailed": "認証の初期化に失敗しました",
-    "authFailed": "認証に失敗しました",
-    "authError": "認証エラー"
-  },
   "errorBoundary": {
     "title": "問題が発生しました",
     "subtitle": "アプリで予期しないエラーが発生しました。自動的に報告されています。詳細なレポートを共有していただけると、修正の助けになります。",
@@ -485,6 +514,23 @@
     "shareButton": "レポートを共有",
     "tryAgainButton": "もう一度試す"
   },
+  "telemetryConsent": {
+    "title": "OpenCodeの改善にご協力いただけますか？",
+    "body": "匿名のクラッシュレポートと利用状況の分析を共有していただくと、不具合をより早く見つけて修正できます。共有された診断レポートは、サポート窓口の受信箱にも届きます。コード、プロンプト、サーバーアドレスが含まれることはありません。",
+    "bullets": {
+      "deviceInfo": "端末モデル、OSバージョン、アプリのバージョン",
+      "stackTraces": "クラッシュ時のスタックトレース（変数の値は含まれません）",
+      "usageEvents": "匿名の利用イベント（アプリの起動、接続の試行、メッセージの送信）— PostHog EUに送信されます",
+      "noCode": "あなたのコード、プロンプト、チャットメッセージ",
+      "noServerUrls": "サーバーURLや認証トークン"
+    },
+    "privacyLink": "プライバシーポリシー全文を読む",
+    "declineA11yLabel": "いいえ、クラッシュレポートと分析を許可しません",
+    "declineButton": "許可しない",
+    "allowA11yLabel": "匿名のクラッシュレポートと利用状況の分析を許可します",
+    "allowButton": "許可",
+    "footnote": "この設定は、設定 → プライバシーからいつでも変更できます。"
+  },
   "authGate": {
     "title": "OpenCodeはロックされています",
     "subtitle": "セッションにアクセスするには認証してください",
@@ -494,10 +540,6 @@
     "biometricFallback": "パスコードを使用"
   },
   "chat": {
-    "role": {
-      "you": "あなた",
-      "assistant": "アシスタント"
-    },
     "permissionPrompt": {
       "title": "権限が必要です",
       "deny": "拒否",
@@ -516,30 +558,12 @@
       "retrying": "再試行中（{{attempt}}回目）...",
       "working": "処理中..."
     },
-    "compaction": {
-      "running": "履歴を圧縮中…",
-      "done": "履歴を圧縮しました",
-      "failed": "圧縮が完了していません"
-    },
     "slashPopover": {
       "customBadge": "コマンド"
-    },
-    "commandPicker": {
-      "title": "コマンド"
     },
     "modelPicker": {
       "title": "モデルを選択",
       "searchPlaceholder": "モデルを検索..."
-    },
-    "agentPicker": {
-      "title": "エージェントを選択",
-      "empty": "利用可能なエージェントがありません",
-      "default": "デフォルト"
-    },
-    "mentionPopover": {
-      "searching": "ファイルを検索中...",
-      "empty": "一致するファイルがありません",
-      "noConnection": "アクティブな接続がありません"
     },
     "variantPicker": {
       "title": "推論の強度",
@@ -576,6 +600,26 @@
       "patternOnly": "パターン：{{pattern}}",
       "patternWithPath": "パターン：{{pattern}}、パス：{{path}}"
     },
+    "activityGroup": {
+      "actionOne": "1 件のアクション",
+      "actions": "{{count}} 件のアクション",
+      "actionsSoFar": "これまでに {{count}} 件のアクション",
+      "editOne": "1 件の編集",
+      "edits": "{{count}} 件の編集",
+      "commandOne": "1 件のコマンド",
+      "commands": "{{count}} 件のコマンド",
+      "readOne": "1 件の読み取り",
+      "reads": "{{count}} 件の読み取り",
+      "thinking": "思考",
+      "failed": "{{count}} 件失敗",
+      "moreFailures": "他 {{count}} 件",
+      "failureExit": "{{title}} — 終了コード {{code}}",
+      "failedTitle": "{{title}} が失敗しました",
+      "tapToExpand": "タップして展開",
+      "working": "作業中…",
+      "showMore": "もっと表示",
+      "showMoreTools": "ツール呼び出しをもっと表示（あと {{count}} 件）"
+    },
     "sessionInfo": {
       "noUsageData": "使用データはまだありません",
       "loading": "読み込み中...",
@@ -596,13 +640,13 @@
         "shared": "共有",
         "yes": "はい"
       },
-      "browseFiles": "プロジェクトのファイルを閲覧",
       "time": {
         "justNow": "たった今",
         "minutesAgo": "{{count}}分前",
         "hoursAgo": "{{count}}時間前",
         "daysAgo": "{{count}}日前"
-      }
+      },
+      "browseFiles": "プロジェクトのファイルを閲覧"
     },
     "subagents": {
       "title": "サブエージェント",
@@ -614,7 +658,71 @@
       "loadError": "サブエージェントを読み込めませんでした",
       "retry": "再試行",
       "summary": "{{count}}個のサブエージェント · {{detail}}"
+    },
+    "role": {
+      "you": "あなた",
+      "assistant": "アシスタント"
+    },
+    "compaction": {
+      "running": "履歴を圧縮中…",
+      "done": "履歴を圧縮しました",
+      "failed": "圧縮が完了していません"
+    },
+    "commandPicker": {
+      "title": "コマンド"
+    },
+    "agentPicker": {
+      "title": "エージェントを選択",
+      "empty": "利用可能なエージェントがありません",
+      "default": "デフォルト"
+    },
+    "mentionPopover": {
+      "searching": "ファイルを検索中...",
+      "empty": "一致するファイルがありません",
+      "noConnection": "アクティブな接続がありません"
     }
+  },
+  "demo": {
+    "title": "デモ",
+    "banner": "デモ — サンプルの会話です。サーバーには接続されていません",
+    "ctaTitle": "いかがですか？",
+    "ctaSubtitle": "これは台本どおりのデモです。ご自身のopencodeサーバーに接続すると、実際に同じことができます。",
+    "connectButton": "自分のサーバーに接続",
+    "setupGuideLink": "サーバーのセットアップ方法",
+    "hostedCtaLink": "サーバーがない場合は、OpenCode Connectのウェイトリストに参加 — ホスティング版、セットアップ不要"
+  },
+  "update": {
+    "available": "アップデートがあります",
+    "body": "バージョン{{version}}が公開されました。現在のバージョンは{{current}}です。",
+    "action": "入手する",
+    "dismiss": "あとで",
+    "upToDate": "最新です",
+    "playAvailable": "新しいバージョンを段階的に配信中",
+    "playBody": "バージョン{{version}}は段階的に配信されています。お使いのアカウントに配信が届き次第、Playで更新できます。現在のバージョンは{{current}}です。",
+    "playAction": "Playで確認",
+    "playRollingOut": "段階的に配信中"
+  },
+  "codeBlock": {
+    "copy": "コピー",
+    "copied": "コピーしました！"
+  },
+  "errors": {
+    "noActiveConnection": "アクティブな接続がありません",
+    "noActiveSession": "アクティブなセッションがありません",
+    "loadSessions": "セッション一覧の読み込みに失敗しました",
+    "loadSession": "セッションの読み込みに失敗しました",
+    "createSession": "セッションの作成に失敗しました",
+    "deleteSession": "セッションの削除に失敗しました",
+    "abortSession": "セッションの中止に失敗しました",
+    "refreshMessages": "メッセージの更新に失敗しました",
+    "revertMessage": "メッセージの取り消しに失敗しました",
+    "restoreRevertedMessages": "取り消したメッセージの復元に失敗しました",
+    "sessionErrorOccurred": "セッションでエラーが発生しました",
+    "loadConnections": "接続一覧の読み込みに失敗しました",
+    "tailscaleUnavailable": "Tailscale が接続されていません。接続前に 設定 → Tailscale でノードを起動してください。",
+    "authInitFailed": "認証の初期化に失敗しました",
+    "authFailed": "認証に失敗しました",
+    "authError": "認証エラー"
   },
   "fileBrowser": {
     "title": "ファイル",
@@ -628,17 +736,5 @@
     "readFailed": "ファイルの読み取りに失敗しました",
     "unsupported": "このファイル形式はプレビューに対応していません",
     "truncated": "ファイルが大きすぎるため、プレビューを切り詰めました"
-  },
-  "demo": {
-    "title": "デモ",
-    "banner": "デモ — サンプルの会話です。サーバーには接続されていません",
-    "ctaTitle": "いかがですか？",
-    "ctaSubtitle": "これは台本どおりのデモです。ご自身のopencodeサーバーに接続すると、実際に同じことができます。",
-    "connectButton": "自分のサーバーに接続",
-    "setupGuideLink": "サーバーのセットアップ方法"
-  },
-  "telemetryConsent": {
-    "bullets": {}
-  },
-  "update": {}
+  }
 }

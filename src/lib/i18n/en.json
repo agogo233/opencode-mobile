@@ -9,17 +9,100 @@
     "close": "Close",
     "shareReport": "Share report"
   },
-  "codeBlock": {
-    "copy": "Copy",
-    "copied": "Copied!"
-  },
   "settings": {
     "sections": {
+      "chat": "Chat",
       "security": "Security",
-      "tailscale": "Tailscale",
       "notifications": "Notifications",
+      "display": "Display",
       "privacy": "Privacy",
-      "about": "About"
+      "about": "About",
+      "tailscale": "Tailscale"
+    },
+    "chat": {
+      "display": {
+        "label": "Chat display",
+        "description": "How tool activity appears in sessions",
+        "footer": "Applies to all sessions. Session data is never changed — display only.",
+        "modes": {
+          "full": {
+            "label": "Full Activity",
+            "description": "Every tool call as its own card, as today"
+          },
+          "compact": {
+            "label": "Compact",
+            "description": "Tool calls grouped into one collapsible row"
+          },
+          "messages": {
+            "label": "Messages Only",
+            "description": "Only messages; activity behind one chip"
+          }
+        }
+      }
+    },
+    "security": {
+      "biometricOpen": {
+        "label": "Require Biometric to Open",
+        "descriptionEnabled": "Use Face ID or Touch ID to unlock the app",
+        "descriptionUnavailable": "Biometric authentication not available"
+      },
+      "biometricSend": {
+        "label": "Require Biometric to Send",
+        "description": "Authenticate before sending messages"
+      },
+      "lockNow": {
+        "label": "Lock App Now",
+        "description": "Require authentication to reopen"
+      }
+    },
+    "notifications": {
+      "disabledNotice": "Notifications are disabled at the system level. Enable them in Settings to receive alerts."
+    },
+    "display": {
+      "messageTimestamps": {
+        "label": "Message timestamps",
+        "description": "Show the date and time each message was sent"
+      }
+    },
+    "privacy": {
+      "crashReporting": {
+        "label": "Crash Reports & Usage Analytics",
+        "description": "Share anonymous crash reports (Sentry) and usage analytics (PostHog) to help improve OpenCode. Diagnostic reports you share are also delivered to our support inbox. No code or prompts are included."
+      },
+      "privacyPolicy": {
+        "label": "Privacy Policy",
+        "description": "What data we collect and how"
+      }
+    },
+    "about": {
+      "version": "Version",
+      "github": {
+        "label": "GitHub",
+        "description": "View source code"
+      },
+      "docs": {
+        "label": "Documentation",
+        "description": "Learn how to use OpenCode"
+      }
+    },
+    "language": {
+      "label": "Language",
+      "title": "Choose Language",
+      "system": "System Default",
+      "en": "English",
+      "zhHans": "Simplified Chinese",
+      "ru": "Russian",
+      "ja": "Japanese"
+    },
+    "footer": {
+      "appName": "OpenCode Mobile",
+      "tagline": "Connect to your AI coding assistant from anywhere"
+    },
+    "alerts": {
+      "privacyNotSavedTitle": "Privacy Setting Not Saved",
+      "privacyNotSavedMessage": "Crash reporting is off for this session, but your choice could not be saved. Please try again.",
+      "notificationsDisabledTitle": "Notifications Disabled",
+      "notificationsDisabledMessage": "Enable notifications for OpenCode in your device settings to receive alerts."
     },
     "tailscale": {
       "label": "Tailscale",
@@ -84,58 +167,6 @@
           "moduleUnavailable": "Tailscale is unavailable on this platform."
         }
       }
-    },
-    "security": {
-      "biometricOpen": {
-        "label": "Require Biometric to Open",
-        "descriptionEnabled": "Use Face ID or Touch ID to unlock the app",
-        "descriptionUnavailable": "Biometric authentication not available"
-      },
-      "biometricSend": {
-        "label": "Require Biometric to Send",
-        "description": "Authenticate before sending messages"
-      },
-      "lockNow": {
-        "label": "Lock App Now",
-        "description": "Require authentication to reopen"
-      }
-    },
-    "notifications": {
-      "disabledNotice": "Notifications are disabled at the system level. Enable them in Settings to receive alerts."
-    },
-    "privacy": {
-      "privacyPolicy": {
-        "label": "Privacy Policy",
-        "description": "What data we collect and how"
-      }
-    },
-    "about": {
-      "version": "Version",
-      "github": {
-        "label": "GitHub",
-        "description": "View source code"
-      },
-      "docs": {
-        "label": "Documentation",
-        "description": "Learn how to use OpenCode"
-      }
-    },
-    "language": {
-      "label": "Language",
-      "title": "Choose Language",
-      "system": "System Default",
-      "en": "English",
-      "zhHans": "Simplified Chinese",
-      "ru": "Russian",
-      "ja": "Japanese"
-    },
-    "footer": {
-      "appName": "OpenCode Mobile",
-      "tagline": "Connect to your AI coding assistant from anywhere"
-    },
-    "alerts": {
-      "notificationsDisabledTitle": "Notifications Disabled",
-      "notificationsDisabledMessage": "Enable notifications for OpenCode in your device settings to receive alerts."
     }
   },
   "session": {
@@ -152,6 +183,11 @@
       "undo": "Undo",
       "dismiss": "Dismiss",
       "errorNextAction": "Check the server connection, then resend."
+    },
+    "displayHint": {
+      "message": "New: chat display modes — Tool activity can now fold into one row, so long tasks stay readable. Your current view stays Full until you switch.",
+      "tryCompact": "Try Compact",
+      "keepFull": "Keep Full"
     },
     "nav": {
       "previous": "Previous",
@@ -276,9 +312,6 @@
         "namePlaceholder": "My Mac",
         "passwordIfSetLabel": "Password (if set on server)",
         "passwordPlaceholder": "Leave empty if none",
-        "viaTailscale": "Connect through built-in Tailscale",
-        "viaTailscaleHint": "Traffic goes through the app's embedded encrypted tailnet node — no separate Tailscale app needed",
-        "tailscaleSetupHint": "Set up Tailscale first: add your auth key.",
         "usernameHintPrefix": "Username defaults to ",
         "usernameHintMiddle": ". Custom username? Use ",
         "usernameHintSuffix": ".",
@@ -291,7 +324,23 @@
         "helpProtocolMiddle": " for local and Tailscale addresses unless TLS is configured, then use ",
         "helpProtocolSuffix": ".",
         "helpRunningPrefix": "Make sure OpenCode is running:",
-        "advancedLink": "Advanced options (tunnels, cloud, auth)"
+        "connectCardTitle": "OpenCode Connect",
+        "connectCardBadge": "Coming Soon",
+        "connectCardDesc": "Bridge your phone to your opencode server — no tunnel setup, no firewall config. One-tap connect from anywhere.",
+        "advancedLink": "Advanced options (tunnels, cloud, auth)",
+        "viaTailscale": "Connect through built-in Tailscale",
+        "viaTailscaleHint": "Traffic goes through the app's embedded encrypted tailnet node — no separate Tailscale app needed",
+        "tailscaleSetupHint": "Set up Tailscale first: add your auth key."
+      },
+      "waitlist": {
+        "successText": "You're on the list — we'll email you when OpenCode Connect is ready.",
+        "joinButton": "Join Waitlist",
+        "alertTitle": "Join Waitlist",
+        "queuedText": "Saved on this device — we'll finish signing you up as soon as you're back online. You don't have to do anything.",
+        "emailUsLink": "Still not working? Email us instead",
+        "emailUsButton": "Email us",
+        "queueFailedMessage": "We couldn't reach the signup service or save your request on this device. You can email us instead and we'll add you by hand.",
+        "noMailAppMessage": "No email app is available. Please email support@agentlabs.cc with subject \"OpenCode Connect Waitlist\"."
       },
       "advanced": {
         "backToQuick": "Simple mode",
@@ -346,9 +395,6 @@
   },
   "connectionsList": {
     "activeBadge": "Active",
-    "tailscaleDown": "Tailscale disconnected",
-    "tailscaleReconnect": "Reconnect",
-    "tailscaleConnecting": "Connecting via Tailscale…",
     "lastConnected": "Last connected: {{date}}",
     "actionsAlert": {
       "message": "What would you like to do?",
@@ -363,15 +409,13 @@
       "title": "Preferences",
       "pageSizeLabel": "Messages per page",
       "pageSizeHint": "How many messages to load when opening a session. Lower = faster."
-    }
+    },
+    "tailscaleDown": "Tailscale disconnected",
+    "tailscaleReconnect": "Reconnect",
+    "tailscaleConnecting": "Connecting via Tailscale…"
   },
   "sessionsList": {
     "untitledSession": "Untitled Session",
-    "active": {
-      "needsAttention": "Waiting for your reply",
-      "retrying": "Retrying (attempt {{attempt}})...",
-      "working": "Working..."
-    },
     "time": {
       "justNow": "Just now",
       "minutesAgo": "{{count}}m ago",
@@ -416,6 +460,11 @@
     },
     "renameModal": {
       "title": "Rename Session"
+    },
+    "active": {
+      "needsAttention": "Waiting for your reply",
+      "retrying": "Retrying (attempt {{attempt}})...",
+      "working": "Working..."
     }
   },
   "notifications": {
@@ -455,24 +504,6 @@
     },
     "channelName": "Session Prompts & Updates"
   },
-  "errors": {
-    "noActiveConnection": "No active connection",
-    "noActiveSession": "No active session",
-    "loadSessions": "Failed to load sessions",
-    "loadSession": "Failed to load session",
-    "createSession": "Failed to create session",
-    "deleteSession": "Failed to delete session",
-    "abortSession": "Failed to abort session",
-    "refreshMessages": "Failed to refresh messages",
-    "revertMessage": "Failed to revert message",
-    "restoreRevertedMessages": "Failed to restore reverted messages",
-    "sessionErrorOccurred": "Session error occurred",
-    "loadConnections": "Failed to load connections",
-    "tailscaleUnavailable": "Tailscale is not connected. Start it in Settings → Tailscale before connecting.",
-    "authInitFailed": "Failed to initialize authentication",
-    "authFailed": "Authentication failed",
-    "authError": "Authentication error"
-  },
   "errorBoundary": {
     "title": "Something went wrong",
     "subtitle": "The app hit an unexpected error. You can share a detailed report to help us fix it faster.",
@@ -483,6 +514,23 @@
     "shareButton": "Share Report",
     "tryAgainButton": "Try Again"
   },
+  "telemetryConsent": {
+    "title": "Help improve OpenCode?",
+    "body": "Share anonymous crash reports and usage analytics to help us find and fix bugs faster. Diagnostic reports you share are also delivered to our support inbox. No code, prompts, or server addresses are ever included.",
+    "bullets": {
+      "deviceInfo": "Device model, OS version, app version",
+      "stackTraces": "Stack traces of crashes (no variable values)",
+      "usageEvents": "Anonymous usage events (app opened, connection attempts, messages sent) — sent to PostHog EU",
+      "noCode": "Your code, prompts, or chat messages",
+      "noServerUrls": "Server URLs or authentication tokens"
+    },
+    "privacyLink": "Read our full privacy policy",
+    "declineA11yLabel": "No thanks, decline crash reporting and analytics",
+    "declineButton": "No thanks",
+    "allowA11yLabel": "Allow anonymous crash reports and usage analytics",
+    "allowButton": "Allow",
+    "footnote": "You can change this at any time in Settings → Privacy."
+  },
   "authGate": {
     "title": "OpenCode Locked",
     "subtitle": "Authenticate to access your sessions",
@@ -492,10 +540,6 @@
     "biometricFallback": "Use passcode"
   },
   "chat": {
-    "role": {
-      "you": "You",
-      "assistant": "Assistant"
-    },
     "permissionPrompt": {
       "title": "Permission Required",
       "deny": "Deny",
@@ -514,30 +558,12 @@
       "retrying": "Retrying (attempt {{attempt}})...",
       "working": "Working..."
     },
-    "compaction": {
-      "running": "Compacting history…",
-      "done": "History compacted",
-      "failed": "Compaction incomplete"
-    },
     "slashPopover": {
       "customBadge": "cmd"
-    },
-    "commandPicker": {
-      "title": "Commands"
     },
     "modelPicker": {
       "title": "Select Model",
       "searchPlaceholder": "Search models..."
-    },
-    "agentPicker": {
-      "title": "Select Agent",
-      "empty": "No agents available",
-      "default": "Default"
-    },
-    "mentionPopover": {
-      "searching": "Searching files...",
-      "empty": "No matching files",
-      "noConnection": "No active connection"
     },
     "variantPicker": {
       "title": "Reasoning Effort",
@@ -574,6 +600,26 @@
       "patternOnly": "Pattern: {{pattern}}",
       "patternWithPath": "Pattern: {{pattern}} in {{path}}"
     },
+    "activityGroup": {
+      "actionOne": "1 action",
+      "actions": "{{count}} actions",
+      "actionsSoFar": "{{count}} actions so far",
+      "editOne": "1 edit",
+      "edits": "{{count}} edits",
+      "commandOne": "1 command",
+      "commands": "{{count}} commands",
+      "readOne": "1 read",
+      "reads": "{{count}} reads",
+      "thinking": "thinking",
+      "failed": "{{count}} failed",
+      "moreFailures": "+{{count}} more",
+      "failureExit": "{{title}} — exit code {{code}}",
+      "failedTitle": "{{title}} failed",
+      "tapToExpand": "Tap to expand",
+      "working": "Working…",
+      "showMore": "Show more",
+      "showMoreTools": "Show more tool calls ({{count}} more)"
+    },
     "sessionInfo": {
       "noUsageData": "No usage data yet",
       "loading": "Loading...",
@@ -594,13 +640,13 @@
         "shared": "Shared",
         "yes": "Yes"
       },
-      "browseFiles": "Browse project files",
       "time": {
         "justNow": "just now",
         "minutesAgo": "{{count}}m ago",
         "hoursAgo": "{{count}}h ago",
         "daysAgo": "{{count}}d ago"
-      }
+      },
+      "browseFiles": "Browse project files"
     },
     "subagents": {
       "title": "Subagents",
@@ -612,7 +658,71 @@
       "loadError": "Couldn't load subagents",
       "retry": "Retry",
       "summary": "{{count}} subagents · {{detail}}"
+    },
+    "role": {
+      "you": "You",
+      "assistant": "Assistant"
+    },
+    "compaction": {
+      "running": "Compacting history…",
+      "done": "History compacted",
+      "failed": "Compaction incomplete"
+    },
+    "commandPicker": {
+      "title": "Commands"
+    },
+    "agentPicker": {
+      "title": "Select Agent",
+      "empty": "No agents available",
+      "default": "Default"
+    },
+    "mentionPopover": {
+      "searching": "Searching files...",
+      "empty": "No matching files",
+      "noConnection": "No active connection"
     }
+  },
+  "demo": {
+    "title": "Demo",
+    "banner": "Demo — sample conversation, no server connected",
+    "ctaTitle": "Like what you see?",
+    "ctaSubtitle": "This was a scripted demo. Connect your own opencode server to do this for real.",
+    "connectButton": "Connect your own server",
+    "setupGuideLink": "How to set up a server",
+    "hostedCtaLink": "No server? Join the OpenCode Connect waitlist — hosted, no setup"
+  },
+  "update": {
+    "available": "Update available",
+    "body": "Version {{version}} is out. You're on {{current}}.",
+    "action": "Get it",
+    "dismiss": "Not now",
+    "upToDate": "Up to date",
+    "playAvailable": "New version rolling out",
+    "playBody": "Version {{version}} is rolling out in stages. Play will offer it when it reaches your account. You're on {{current}}.",
+    "playAction": "Check Play",
+    "playRollingOut": "rolling out in stages"
+  },
+  "codeBlock": {
+    "copy": "Copy",
+    "copied": "Copied!"
+  },
+  "errors": {
+    "noActiveConnection": "No active connection",
+    "noActiveSession": "No active session",
+    "loadSessions": "Failed to load sessions",
+    "loadSession": "Failed to load session",
+    "createSession": "Failed to create session",
+    "deleteSession": "Failed to delete session",
+    "abortSession": "Failed to abort session",
+    "refreshMessages": "Failed to refresh messages",
+    "revertMessage": "Failed to revert message",
+    "restoreRevertedMessages": "Failed to restore reverted messages",
+    "sessionErrorOccurred": "Session error occurred",
+    "loadConnections": "Failed to load connections",
+    "tailscaleUnavailable": "Tailscale is not connected. Start it in Settings → Tailscale before connecting.",
+    "authInitFailed": "Failed to initialize authentication",
+    "authFailed": "Authentication failed",
+    "authError": "Authentication error"
   },
   "fileBrowser": {
     "title": "Files",
@@ -626,13 +736,5 @@
     "readFailed": "Failed to read file",
     "unsupported": "Preview not available for this file type",
     "truncated": "File too large to preview fully"
-  },
-  "demo": {
-    "title": "Demo",
-    "banner": "Demo — sample conversation, no server connected",
-    "ctaTitle": "Like what you see?",
-    "ctaSubtitle": "This was a scripted demo. Connect your own opencode server to do this for real.",
-    "connectButton": "Connect your own server",
-    "setupGuideLink": "How to set up a server"
   }
 }
