@@ -68,6 +68,11 @@ interface ConnectionsState {
   switchDirectory: (directory?: string) => Promise<void>
   // Record a directory as recently used
   addRecentDirectory: (directory: string) => Promise<void>
+  // Rebuild the active tailscale connection's client after the embedded node
+  // comes back (background teardown, stop->start, auth expiry). The banner's
+  // reconnect and the foreground refresh only bring the NODE up; nothing else
+  // repoints the client at the fresh loopback forward.
+  reconnectActiveTailscaleClient: () => Promise<void>
 }
 
 function generateId(): string {
@@ -542,6 +547,18 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       await client.global.health(CONNECTION_TEST_TIMEOUT_MS)
       return { ok: true, api: identity.api, serverVersion: identity.version, probeUrl: baseUrl }
     } catch (error) {
+      // A failed direct-connect probe left this target registered in the
+      // allowlist (resolveBaseUrl registers it as a side effect). Release it
+      // so an abandoned or dead target stops routing through the node — but
+      // only when no other connection owns the same target, and only for a
+      // tailscale draft (a re-saved connection re-registers on its next use).
+      if (connection.type === "tailscale" && useTailscale.getState().directMode) {
+        const target = directTargetFromUrl(connection.url)
+        const others = get().connections.filter((c) => c.type === "tailscale")
+        if (target && !others.some((c) => c.id !== connection.id && directTargetFromUrl(c.url) === target)) {
+          void tailscaleNative()?.unregisterDirectHost(target).catch(() => {})
+        }
+      }
       const message = error instanceof Error ? error.message : String(error)
       return { ok: false, error: message }
     }
@@ -564,17 +581,21 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
 
     await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
 
-    // A different URL is a different direct-connect target: retire the old
-    // one from the allowlist (the new URL registers on next use) unless
-    // another connection still points at it.
-    if (
-      previous?.type === "tailscale" &&
-      updates.url !== undefined &&
-      updates.url !== previous.url
-    ) {
-      const oldTarget = directTargetFromUrl(previous.url)
-      if (oldTarget && !connections.some((c) => c.type === "tailscale" && directTargetFromUrl(c.url) === oldTarget)) {
-        void tailscaleNative()?.unregisterDirectHost(oldTarget).catch(() => {})
+    // Retire the previous direct-connect target from the allowlist when this
+    // connection stops owning it. A URL change points it elsewhere, and a type
+    // change (tailscale -> local/tunnel/cloud) releases it even when the URL
+    // stays the same — otherwise the host:port would keep routing through the
+    // embedded node (fail-closed when the node is stopped) for a connection
+    // that no longer claims the tunnel. The target re-registers on next use;
+    // unregister only when no other connection still points at it.
+    if (previous?.type === "tailscale") {
+      const updated = connections.find((c) => c.id === id)
+      const stillOwns = updated?.type === "tailscale" && updated.url === previous.url
+      if (!stillOwns) {
+        const oldTarget = directTargetFromUrl(previous.url)
+        if (oldTarget && !connections.some((c) => c.id !== id && c.type === "tailscale" && directTargetFromUrl(c.url) === oldTarget)) {
+          void tailscaleNative()?.unregisterDirectHost(oldTarget).catch(() => {})
+        }
       }
     }
 
@@ -683,4 +704,65 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     set({ recentDirectories: updated })
     await SecureStore.setItemAsync(RECENT_DIRS_KEY, JSON.stringify(updated))
   },
+
+  reconnectActiveTailscaleClient: async () => {
+    // The synchronous cold-start build is owned by loadConnections; skip it
+    // while that build is publishing so we don't race the initial republish.
+    // (A post-load background node wait may still overlap; that overlap is
+    // safe — ensureForward is idempotent and the active-id guards below keep
+    // both writes consistent — so this guard is a de-dup, not a mutex.)
+    if (get().isLoading) return
+    const active = get().activeConnection
+    if (active?.type !== "tailscale") return
+    set({ tailscaleConnecting: true })
+    try {
+      const ts = useTailscale.getState()
+      if (!ts.configLoaded) await ts.loadConfig()
+      const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`)
+      const auth = buildAuth(active.username, password)
+      // ensureForward/ensureDirectTarget rebuild the loopback target against
+      // the (now connected) node, so the fresh client points at a live port.
+      const baseUrl = await resolveBaseUrl(active)
+      const current = get().connections.find((c) => c.id === active.id)
+      if (!current || current.url !== active.url || current.directory !== active.directory) return
+      const { api, resolved } = await resolveApi(current, auth, baseUrl)
+      const built = buildClient(baseUrl, current.directory, auth, api)
+      if (resolved) {
+        const raw = await SecureStore.getItemAsync(CONNECTIONS_KEY)
+        const latest: ServerConnection[] = raw ? JSON.parse(raw) : get().connections
+        const idx = latest.findIndex((c) => c.id === current.id)
+        if (idx >= 0) {
+          latest[idx] = { ...latest[idx], api: current.api, serverVersion: current.serverVersion }
+          await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(latest))
+        }
+      }
+      if (get().activeConnection?.id !== active.id) return
+      set({
+        client: built.client,
+        clientBase: built.base,
+        currentProject: null,
+        serverHome: null,
+        tailscaleConnecting: false,
+      })
+    } catch (error) {
+      if (get().activeConnection?.id !== active.id) return
+      set({
+        client: null,
+        clientBase: null,
+        tailscaleConnecting: false,
+        error: error instanceof TailscaleUnavailableError ? error.message : "errors.loadConnections",
+      })
+    }
+  },
 }))
+
+// Bring the embedded node back up on the active tailscale connection without a
+// full reload: the disconnect banner's "reconnect" and the foreground refresh
+// start the node but leave the app's client pointing at the forward that died
+// with it. Rebuilding on the connected transition covers both the banner path
+// and a background teardown, and is safe to run repeatedly (the guards above
+// make it a no-op when nothing is active or a load is in flight).
+useTailscale.subscribe((ts, prev) => {
+  if (ts.phase !== "connected" || prev.phase === "connected") return
+  void useConnections.getState().reconnectActiveTailscaleClient()
+})
