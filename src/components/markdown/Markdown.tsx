@@ -1,11 +1,15 @@
 import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { View, Text, TouchableOpacity, useColorScheme, Platform, type ImageStyle, type StyleProp, type ViewStyle, type TextStyle } from "react-native"
 import { useMarkdown, Renderer } from "react-native-marked"
+import { useTranslation } from "react-i18next"
 import { CodeBlock } from "./CodeBlock"
 import { BoundedList } from "./BoundedList"
 import { BoundedTable } from "./BoundedTable"
 import { MarkdownImage } from "./MarkdownImage"
 import { extractSingleUrl, openLink, splitTextWithUrls } from "./links"
+import { splitMarkdownChunks } from "../../lib/markdown-chunks"
+import { formatSize } from "../../lib/part-caps"
+import type { Part } from "../../lib/sdk"
 import { chunkText, MAX_INITIAL_VIEWS, MAX_TEXT_CHARS, windowCount } from "../../lib/text-bounds"
 import { countBlockViews } from "./count-views"
 
@@ -27,10 +31,14 @@ export class CustomRenderer extends Renderer {
   // links: a URL inside backticks (codespan) and a bare URL GFM autolink
   // missed (text). The Parser passes the link style to link() itself.
   private linkStyle?: TextStyle
+  // Truncation marker for code copies (#331 §3): appended to every code
+  // block copy inside a truncated part.
+  private copyMarker?: string
 
-  constructor(linkStyle?: TextStyle) {
+  constructor(linkStyle?: TextStyle, copyMarker?: string) {
     super()
     this.linkStyle = linkStyle
+    this.copyMarker = copyMarker
   }
 
   // Base Renderer generates every React key via github-slugger, slugging the
@@ -160,7 +168,7 @@ export class CustomRenderer extends Renderer {
   code(text: string, language?: string, containerStyle?: ViewStyle, _textStyle?: TextStyle) {
     return (
       <View key={this.getKey()} style={containerStyle}>
-        <CodeBlock code={text} language={language} />
+        <CodeBlock code={text} language={language} copyMarker={this.copyMarker} />
       </View>
     )
   }
@@ -279,11 +287,6 @@ export class CustomRenderer extends Renderer {
 
 const mono = Platform.OS === "ios" ? "Menlo" : "monospace"
 
-// Min gap between full markdown re-parses while a message streams in. ~20
-// updates/sec reads as smooth while cutting the O(n)-per-token re-parse count
-// of a long reply by an order of magnitude versus parsing every token.
-const STREAM_PARSE_INTERVAL_MS = 50
-
 // Exported so the regression tests assert the real shipped styles instead
 // of a hardcoded copy that drifts (issue #292).
 export const lightTheme = {
@@ -367,124 +370,73 @@ interface Props {
   // True while the message is still streaming. A live message renders in
   // full: generation-rate commits add a few views each, and windowing the
   // tail the user is watching would hide it. The mount-batch risk (#345)
-  // is a completed message mounting/recycling at once, which the window
-  // below bounds.
+  // is a completed message mounting/recycling at once, which the windows
+  // below bound.
   live?: boolean
+  // Byte-bound truncation affordance (#331 §3): when the part was
+  // truncated, the head renders as markdown, then a marker row with a
+  // Load-full action, then the retained tail as plain text.
+  truncated?: Part["truncated"]
+  partID?: string
+  onLoadFull?: (partID: string) => void
+  // Failed-hydration note (#331 fold-in): renders in the marker row when
+  // Load full could not fetch this part.
+  couldntLoad?: boolean
 }
 
-// Re-parse throttle for streamed markdown.
-//
-// During streaming the bubble's text grows a token at a time, and useMarkdown
-// re-lexes/re-parses the WHOLE message on every value change — O(n) per token,
-// O(n^2) over a long reply, which is the per-frame jank while the agent types.
-// This hook coalesces those value changes so the parse runs at most once per
-// window instead of once per token.
-//
-// It throttles DISPLAY ONLY: the store always holds the authoritative latest
-// parts (nothing here touches data), and the trailing update guarantees the
-// final value lands once the stream stops, so no content is ever lost. A static
-// message whose value never changes does a single leading update to the same
-// value and schedules nothing — zero overhead for already-complete messages.
-function useThrottledValue(value: string, delayMs: number): string {
-  const [state, setState] = useState(value)
-  const valueRef = useRef(value)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastRef = useRef(0)
-  valueRef.current = value
-
-  useEffect(() => {
-    const now = Date.now()
-    const elapsed = now - lastRef.current
-    if (elapsed >= delayMs) {
-      // Leading update — render immediately if we're outside the window.
-      lastRef.current = now
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-      setState(valueRef.current)
-    } else if (timerRef.current == null) {
-      // Inside the window — schedule one trailing update to the latest value.
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null
-        lastRef.current = Date.now()
-        setState(valueRef.current)
-      }, delayMs - elapsed)
-    }
-  }, [value, delayMs])
-
-  // Clear any pending trailing update on unmount.
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    },
-    [],
-  )
-
-  return state
-}
-
-export function Markdown({ children, live }: Props) {
-
-  const isDark = useColorScheme() === "dark"
-  const theme = isDark ? darkTheme : lightTheme
-  const [windows, setWindows] = useState(1)
-  // Blocks shown while live stay shown when the stream completes, so the
-  // content the user just watched arrive never collapses under them. A
-  // later remount (list recycle) starts windowed again.
-  const liveBlocks = useRef(0)
-
-  // Coalesce streamed re-parses (see useThrottledValue). Feeding the throttled
-  // text to useMarkdown means the expensive full parse runs at most once per
-  // window during streaming; between those updates useMarkdown's own memo on
-  // the unchanged value returns the cached elements, so the subtree doesn't
-  // re-render either.
-  const throttled = useThrottledValue(children ?? "", STREAM_PARSE_INTERVAL_MS)
-
-  // A module-scope singleton renderer would share one CustomRenderer (and
-  // its underlying github-slugger) across every Markdown instance and every
-  // streamed token forever. github-slugger never resets, so its heading-slug
-  // keys only ever climb — which fed into useMarkdown's memoized parser and
-  // made the emitted React keys change on every token, remounting the whole
-  // subtree (resetting code-block scroll position, flashing content). Scoping
-  // the renderer to the *throttled* value resets the slugger per parse, so keys
-  // are deterministic (and stable) for a given value.
-  //
-  // Keying on `throttled` (not the raw `children`) is what makes the throttle
-  // actually save work: useMarkdown memoizes its parser on the renderer's
-  // identity, so a renderer rebuilt every token would rebuild the parser and
-  // force a full re-parse every token even while the throttled value sat still.
-  // Keying on `throttled` keeps the renderer (and thus the parser and the
-  // cached parse) stable across the tokens within one throttle window. The #104
-  // invariant — one fresh renderer/slugger per distinct displayed value — still
-  // holds, so keys never drift.
-  const renderer = useMemo(() => new CustomRenderer(theme.link), [throttled, theme.link])
-
-  // react-native-marked's default <RNMarkdown> export renders blocks inside a
-  // FlatList. Chat messages are rendered inside app/session/[id].tsx's own
-  // *inverted* FlatList (each row a MessageBubble) — nesting one
-  // VirtualizedList inside another, especially an inverted one, is a known
-  // React Native footgun where the inner list's content can fail to lay out
-  // (renders zero height) instead of just warning. We already force
-  // scrollEnabled: false and a large initialNumToRender here, which defeats
-  // virtualization anyway, so there's nothing to lose by rendering the parsed
-  // blocks directly with the useMarkdown hook instead (issue #104).
-  const elements = useMarkdown(throttled, {
+// One fence-aware markdown chunk (#331 §3). react-native-marked's default
+// <RNMarkdown> export renders blocks inside a FlatList; chat messages are
+// rendered inside app/session/[id].tsx's own *inverted* FlatList — nesting
+// one VirtualizedList inside another is a known React Native footgun where
+// the inner list's content can fail to lay out (issue #104), so the parsed
+// blocks render directly with the useMarkdown hook instead.
+function MarkdownChunk({
+  text,
+  theme,
+  isDark,
+  copyMarker,
+  live,
+  resetKey,
+}: {
+  text: string
+  theme: typeof lightTheme
+  isDark: boolean
+  copyMarker?: string
+  live?: boolean
+  resetKey?: string
+}) {
+  // Scoping the renderer to `text` restarts the key counter per parse, so
+  // keys are deterministic (and stable) for a given value, while
+  // re-renders with an unchanged value stay memoized instead of creating
+  // a new renderer (see CustomRenderer.getKey, issue #255).
+  const renderer = useMemo(() => new CustomRenderer(theme.link, copyMarker), [text, theme.link, copyMarker])
+  const elements = useMarkdown(text, {
     renderer,
     styles: theme,
     colorScheme: isDark ? "dark" : "light",
   })
+  const [windows, setWindows] = useState(1)
+  // Units shown while live stay shown when the stream completes, so the
+  // content the user just watched arrive never collapses under them. A
+  // later remount (list recycle) starts windowed again.
+  const liveUnits = useRef(0)
 
-  // Bounded mount batch (issue #345, Sentry OPENCODE-MOBILE-17): every
-  // block used to mount in one commit — 2,000 paragraphs mounted 6,000
-  // views at once, and detaching the row cost the same batch. Blocks now
-  // window by view budget: the first MAX_INITIAL_VIEWS views mount, each
-  // "Show more" tap mounts another window. Lossless (#21): every block
-  // stays reachable; Copy paths read raw strings, never this rendering.
-  // A single block costlier than the budget (a blockquote wrapping
-  // thousands of paragraphs) flattens into its child blocks as window
-  // units, so no unit can mount an unbounded batch by itself; only such
-  // oversized wrappers lose their wrapper styling.
+  useEffect(() => {
+    setWindows(1)
+    liveUnits.current = 0
+  }, [resetKey])
+
+  // Bounded mount batch (issue #345, Sentry OPENCODE-MOBILE-17) inside
+  // this byte-capped chunk (#331): every block used to mount in one
+  // commit — 2,000 paragraphs mounted 6,000 views at once, and detaching
+  // the row cost the same batch. Blocks now window by view budget: the
+  // first MAX_INITIAL_VIEWS views mount, each "Show more" tap mounts
+  // another window. Lossless (#21): every block stays reachable; Copy
+  // paths read raw strings, never this rendering. A single block
+  // costlier than the budget (a blockquote wrapping thousands of
+  // paragraphs) flattens into its child blocks as window units, so no
+  // unit can mount an unbounded batch by itself; only such oversized
+  // wrappers lose their wrapper styling.
   const units = useMemo(() => {
     const flatten = (nodes: ReactNode[]): ReactNode[] =>
       nodes.flatMap((node) => {
@@ -504,16 +456,14 @@ export function Markdown({ children, live }: Props) {
     return flatten(elements)
   }, [elements])
   const costs = useMemo(() => units.map((unit) => countBlockViews(unit)), [units])
-  if (live) liveBlocks.current = units.length
-  const shown = live ? units.length : Math.max(windowCount(costs, MAX_INITIAL_VIEWS, windows), Math.min(liveBlocks.current, units.length))
-  const remaining = units.length - shown
-
-  if (!children?.trim()) return null
+  if (live) liveUnits.current = units.length
+  const shownUnits = live ? units.length : Math.max(windowCount(costs, MAX_INITIAL_VIEWS, windows), Math.min(liveUnits.current, units.length))
+  const remainingUnits = units.length - shownUnits
 
   return (
-    <View style={{ backgroundColor: "transparent" }}>
-      {units.slice(0, shown)}
-      {remaining > 0 && (
+    <>
+      {units.slice(0, shownUnits)}
+      {remainingUnits > 0 && (
         <TouchableOpacity
           style={{ paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" }}
           onPress={() => setWindows((w) => w + 1)}
@@ -523,6 +473,164 @@ export function Markdown({ children, live }: Props) {
           <Text style={{ fontSize: 12, color: isDark ? "#a78bfa" : "#8b5cf6", fontWeight: "600" }}>Show more</Text>
         </TouchableOpacity>
       )}
+    </>
+  )
+}
+
+// 32 Ki chunks (design cap is <=128 Ki): first-chunk parse+render is
+// the 30 MiB text leg's 30 s bound on emulator-class hardware.
+const CHUNK_CAP = 32 * 1024
+const TAIL_LINE_STEP = 40
+
+// Retained tail as bounded line blocks (#331 §3): last 100 lines first
+// (+100 per tap revealing earlier lines), so the tail's end is
+// reachable without mounting thousands of lines at once.
+function TailText({ text, theme, partID }: { text: string; theme: typeof lightTheme; partID?: string }) {
+  const { t } = useTranslation()
+  const [visibleLines, setVisibleLines] = useState(TAIL_LINE_STEP)
+  const [mountedRows, setMountedRows] = useState(TAIL_LINE_STEP)
+  const lines = text.split("\n")
+  const shown = lines.slice(lines.length - visibleLines)
+  // Bounded mount batch (#345) inside the #331 tail window: rows
+  // (line × chunk) mount from the end in batches of TAIL_LINE_STEP, so a
+  // retained mega-line cannot mount hundreds of chunk Texts in one
+  // commit. The tail's end is always in the first batch.
+  const rows = shown.flatMap((line, idx) => chunkText(line).map((chunk, chunkIdx) => ({ chunk, idx, chunkIdx })))
+  const mounted = rows.slice(rows.length - mountedRows)
+  const hasMoreRows = rows.length > mountedRows
+  return (
+    <View>
+      {(lines.length > visibleLines || hasMoreRows) && (
+        <TouchableOpacity
+          onPress={() => {
+            if (hasMoreRows) {
+              setMountedRows((n) => n + TAIL_LINE_STEP)
+            } else {
+              setVisibleLines((n) => n + TAIL_LINE_STEP)
+              setMountedRows((n) => n + TAIL_LINE_STEP)
+            }
+          }}
+          hitSlop={8}
+          testID={partID ? `markdown-tail-more-${partID}` : undefined}
+        >
+          <Text style={{ color: "#8b5cf6", fontSize: 13, fontWeight: "600", paddingVertical: 6 }}>
+            {t("session.showMore")}
+          </Text>
+        </TouchableOpacity>
+      )}
+      {mounted.map(({ chunk, idx, chunkIdx }) => (
+        // Bounded measure (#335) inside the #331 tail window: each line
+        // renders as lossless chunks so no single Text measures more
+        // than MAX_TEXT_CHARS, however long the retained line is.
+        <Text key={`${idx}-${chunkIdx}`} style={theme.text} selectable={Platform.OS === "ios"}>
+          {chunk.length > 0 ? chunk : " "}
+        </Text>
+      ))}
+    </View>
+  )
+}
+
+export function Markdown({ children, truncated, partID, onLoadFull, live, couldntLoad }: Props) {
+  const { t } = useTranslation()
+  const isDark = useColorScheme() === "dark"
+  const theme = isDark ? darkTheme : lightTheme
+
+  const text = children ?? ""
+  const headChars = truncated && !truncated.stub ? truncated.headChars : undefined
+  const head = headChars !== undefined ? text.slice(0, Math.min(headChars, text.length)) : text
+  const tail = headChars !== undefined && headChars < text.length ? text.slice(headChars) : ""
+
+  // Render cap (#331 §3): fence-aware chunks of at most 128 Ki chars,
+  // revealed progressively. Follow mode auto-advances while a streaming
+  // part grows; a manual Show-more disables follow until the truncation
+  // signature or part changes.
+  const chunks = useMemo(() => splitMarkdownChunks(head, CHUNK_CAP), [head])
+  const [visible, setVisible] = useState(1)
+  const followRef = useRef(true)
+  const signature = `${partID ?? ""}:${truncated?.originalBytes ?? 0}:${truncated?.headChars ?? -1}:${truncated?.stub ? 1 : 0}`
+  const signatureRef = useRef(signature)
+  const chunkCountRef = useRef(chunks.length)
+  const liveChunks = useRef(0)
+
+  useEffect(() => {
+    if (signatureRef.current !== signature) {
+      // Hydration / part swap: follow re-arms, reveal restarts.
+      signatureRef.current = signature
+      followRef.current = true
+      chunkCountRef.current = chunks.length
+      setVisible(1)
+      return
+    }
+    // Follow mode: auto-advance only when a streaming part grows past
+    // the chunk count seen at mount / last reveal.
+    if (followRef.current && chunks.length > chunkCountRef.current) {
+      setVisible(chunks.length)
+    }
+    chunkCountRef.current = chunks.length
+  }, [chunks.length, signature])
+
+  if (!text.trim() && !truncated) return null
+
+  const copyMarker = truncated ? t("session.partTruncatedCopy", { size: formatSize(truncated.originalBytes) }) : undefined
+  // Live retention (#345): chunks shown while streaming stay shown when
+  // the stream completes; the follow-mode reveal above covers callers
+  // that do not pass `live`.
+  if (live) liveChunks.current = chunks.length
+  const shownCount = live ? chunks.length : Math.max(Math.max(1, visible), Math.min(liveChunks.current, chunks.length))
+  const shown = chunks.slice(0, shownCount)
+
+  return (
+    <View style={{ backgroundColor: "transparent" }}>
+      {shown.map((chunk, i) => (
+        <MarkdownChunk key={i} text={chunk} theme={theme} isDark={isDark} copyMarker={copyMarker} live={live} resetKey={signature} />
+      ))}
+      {shownCount < chunks.length && (
+        <TouchableOpacity
+          onPress={() => {
+            followRef.current = false
+            setVisible(shownCount + 1)
+          }}
+          hitSlop={8}
+          testID={partID ? `markdown-show-more-${partID}` : undefined}
+        >
+          <Text style={{ color: "#8b5cf6", fontSize: 13, fontWeight: "600", paddingVertical: 6 }}>
+            {t("session.showMore")}
+          </Text>
+        </TouchableOpacity>
+      )}
+      {truncated && (
+        <View
+          testID={partID ? `part-truncated-${partID}` : undefined}
+          style={{
+            marginVertical: 8,
+            padding: 10,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: isDark ? "#404040" : "#d4d4d4",
+            backgroundColor: isDark ? "#1a1a1a" : "#fafafa",
+          }}
+        >
+          <Text style={{ color: isDark ? "#d4d4d4" : "#525252", fontSize: 13 }}>
+            {t("session.partTruncated", { size: formatSize(truncated.originalBytes) })}
+          </Text>
+          {partID && onLoadFull && (
+            <TouchableOpacity onPress={() => onLoadFull(partID)} hitSlop={8} testID={`part-load-full-${partID}`}>
+              <Text style={{ color: "#8b5cf6", fontSize: 13, fontWeight: "600", paddingTop: 6 }}>
+                {t("session.loadFull")}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {couldntLoad && (
+            <Text
+              testID={partID ? `part-couldnt-load-${partID}` : undefined}
+              style={{ color: isDark ? "#d4d4d4" : "#525252", fontSize: 13 }}
+            >
+              {t("session.couldntLoadPart")}
+            </Text>
+          )}
+        </View>
+      )}
+      {tail.length > 0 && <TailText text={tail} theme={theme} partID={partID} />}
     </View>
   )
 }

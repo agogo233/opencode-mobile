@@ -25,18 +25,14 @@ test("ImageAttachments renders every attachment, not an empty strip", () => {
   assert.match(scroll, /attachments\.map\(/, "the strip must render its attachments, not sit empty")
 })
 
-test("MessageBubble renders reasoning exactly once in every display mode", () => {
+test("MessageBubble does not duplicate the reasoning trace", () => {
   const src = read("MessageBubble.tsx")
-  // The merge kept an unconditional ReasoningBlock AND the !grouped one, so a
-  // full-mode bubble showed the same trace twice. Only the guarded form may
-  // remain: in grouped modes ActivityGroup owns the block, in direct modes the
-  // !grouped guard renders it.
-  const blocks = src.split("reasoning.length > 0 && <ReasoningBlock").length - 1
-  assert.equal(blocks, 1, "the inline ReasoningBlock must appear once, not duplicated")
-  // The single block is the guarded one — it renders in direct modes and is
-  // suppressed (owner = ActivityGroup) in grouped modes.
-  assert.match(src, /!grouped && reasoning\.length > 0 && <ReasoningBlock/)
-  // And ActivityGroup is the sole owner of the block when the message is grouped.
+  // #331 renders reasoning per-part (direct mode) and via ActivityGroup
+  // (grouped modes). The pre-#331 joined inline block that could render the
+  // same trace twice is gone, so guard against its reintroduction.
+  assert.doesNotMatch(src, /reasoning\.length > 0 && <ReasoningBlock/, "the joined inline reasoning block must stay out of MessageBubble")
+  // ActivityGroup remains the owner of the reasoning block in grouped display
+  // modes.
   const group = read("ActivityGroup.tsx")
-  assert.match(group, /reasoning\.length > 0 && <ReasoningBlock/)
+  assert.match(group, /<ReasoningBlock/)
 })

@@ -6,15 +6,14 @@ import { Markdown, LinkifiedText } from "../markdown"
 import { ToolCallCard } from "./ToolCallCard"
 import { ReasoningBlock } from "./ReasoningBlock"
 import { ActivityGroup } from "./ActivityGroup"
-import { FileAttachmentChip } from "./FileAttachmentChip"
-import { isDeviceLoadableImage } from "../../lib/file-mime"
-import { nameOf } from "../../lib/path-utils"
+import { isImageMime } from "../../lib/file-mime"
 import type { Message, Part } from "../../lib/sdk"
 import { hasSelectableContent } from "../../lib/message-text"
+import { formatSize } from "../../lib/part-caps"
 import { activityPresentation, summarizeActivity, type ChatDisplayMode } from "../../lib/chat-activity-group"
+import { StubRow } from "./StubRow"
 import { formatMessageTimestamp } from "../../lib/message-timestamp"
 import { boundForDisplay, chunkText, MAX_INITIAL_CHUNKS, MAX_INITIAL_TOOL_CARDS } from "../../lib/text-bounds"
-import type { CompactionState } from "../../lib/compaction-state"
 import { useSessions } from "../../stores/sessions"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
@@ -55,12 +54,13 @@ interface Props {
   // if the memo below bails on a stale render.
   onSelectText?: (messageID: string) => void
   onEdit?: (messageID: string) => void
-  // The compaction round this message started (set only on the user message
-  // that carries the compaction part): running = its summary is still being
-  // generated, done = finished, failed = the round never completed. Rendered
-  // as the bubble's own indicator, so a compaction is visible in the
-  // transcript instead of an empty user bubble.
-  compaction?: CompactionState
+  // Byte-bound affordances (#331 §2.5): dropped-part count for this
+  // message, hydration actions, and failed-hydration notes.
+  droppedCount?: number
+  onLoadFull?: (messageID: string, partID: string) => void
+  onLoadPart?: (messageID: string, partID: string) => void
+  onLoadMessage?: (messageID: string) => void
+  couldntLoad?: Record<string, boolean>
   // Chat display mode (issue #320). "full" is the pre-#320 rendering,
   // untouched; "compact" folds >= 3 activity parts into one group row;
   // "messages" folds >= 1 into a chip. Defaults to "full" so callers that
@@ -104,7 +104,11 @@ function MessageBubble({
     timestampLocale,
     onSelectText,
     onEdit,
-    compaction,
+    droppedCount = 0,
+    onLoadFull,
+    onLoadPart,
+    onLoadMessage,
+    couldntLoad,
     displayMode = "full",
     activityExpanded = false,
     onToggleActivity,
@@ -122,14 +126,13 @@ function MessageBubble({
     // messages window their mount batch (issue #345).
     const live = !message.time.completed
 
+    // Per-part rendering (#331 §3): each part renders with its own
+    // truncation/stub affordance instead of joining text across parts.
     const textParts = parts.filter((p) => p.type === "text")
     const reasoningParts = parts.filter((p) => p.type === "reasoning")
     const toolParts = parts.filter((p) => p.type === "tool")
-    // file:// references can't be decoded on-device — render them as chips.
-    const imageParts = parts.filter((p) => p.type === "file" && isDeviceLoadableImage(p))
-    const fileParts = parts.filter((p) => p.type === "file" && !isDeviceLoadableImage(p))
-    const text = textParts.map((p) => p.text).join("\n") || ""
-    const reasoning = reasoningParts.map((p) => p.text).join("\n") || ""
+    const imageParts = parts.filter((p) => p.type === "file" && isImageMime(p.mime) && !!p.url)
+    const placeholderParts = parts.filter((p) => p.type === "file" && !p.url && !!p.truncated)
     // Bounded mount batch (issue #345): tool-part count per message is
     // unbounded (a long agent run carries hundreds), and every card mounted
     // in one commit. Completed messages mount MAX_INITIAL_TOOL_CARDS
@@ -141,7 +144,11 @@ function MessageBubble({
     // 1-2 activity parts. "group"/"chip" fold reasoning + tools into an
     // ActivityGroup below the text. User messages never group.
     const presentation = isUser ? "direct" : activityPresentation(displayMode, summarizeActivity(parts).count)
+    const reasoning = reasoningParts.map((p) => p.text ?? "").join("")
     const grouped = presentation === "group" || presentation === "chip"
+
+    const loadFull = onLoadFull ? (partID: string) => onLoadFull(message.id, partID) : undefined
+    const loadPart = onLoadPart ? (partID: string) => onLoadPart(message.id, partID) : undefined
 
     return (
       <View
@@ -206,26 +213,6 @@ function MessageBubble({
           )}
         </View>
 
-        {/* Compaction round indicator: this user message is the round's
-            trigger, and it carries no text of its own, so without this the
-            whole round would render as an empty bubble. */}
-        {compaction ? (
-          <View testID="message-compaction-indicator" style={s.compaction}>
-            {compaction === "running" ? (
-              <ActivityIndicator size="small" color={isDark ? "#a78bfa" : "#8b5cf6"} />
-            ) : null}
-            <Text
-              style={[
-                s.compactionText,
-                isDark && s.compactionTextDark,
-                compaction === "done" && [s.compactionMuted, isDark && s.compactionMutedDark],
-                compaction === "failed" && [s.compactionFailed, isDark && s.compactionFailedDark],
-              ]}
-            >
-              {t(`chat.compaction.${compaction}`)}
-            </Text>
-          </View>
-        ) : null}
         {timestamp && (
           <Text style={[s.timestamp, isDark && s.timestampDark]} testID={`message-timestamp-${message.id}`}>
             {timestamp}
@@ -253,52 +240,133 @@ function MessageBubble({
           </ScrollView>
         )}
 
-        {/* Non-image file references (workspace files mentioned via @) */}
-        {fileParts.length > 0 && (
-          <View style={s.fileRow}>
-            {fileParts.map((fp) => (
-              <FileAttachmentChip key={fp.id} filename={fp.filename || nameOf(fp.url || "")} isDark={isDark} />
-            ))}
-          </View>
-        )}
+        {/* File placeholders (payload not retained, #331 §2.5) */}
+        {placeholderParts.map((fp) => (
+          <StubRow key={fp.id} part={fp} isDark={isDark} onLoad={loadPart} couldntLoad={!!couldntLoad?.[fp.id]} />
+        ))}
 
-        {/* Reasoning (collapsible). In grouped modes the reasoning block
-            moves inside the ActivityGroup below the text (issue #320). */}
-        {!grouped && reasoning.length > 0 && <ReasoningBlock text={reasoning} isDark={isDark} />}
-
-        {/* Message text */}
-        {text.length > 0 &&
-          (isUser ? (
-            // Android: inline selection in a list row is unreliable (RN#46999)
-            // and competes with the bubble's long-press, so user text selects
-            // through the "Select text" sheet. iOS has no such conflict.
-            // Bare URLs in user text linkify through LinkifiedText (issue
-            // #284) — same open/copy treatment as assistant markdown links.
-            <LinkifiedText text={text} style={[s.messageText, isDark && s.textWhite]} selectable={Platform.OS === "ios"} isDark={isDark} />
-          ) : (
-            <View style={s.markdownWrap}>
-              <Markdown live={live}>{text}</Markdown>
+        {/* Reasoning (collapsible, per part). In grouped modes reasoning
+            renders inside the ActivityGroup below the text (issue #320),
+            per part there too so stub/truncation affordances survive. */}
+        {!grouped &&
+          reasoningParts.map((part) =>
+          part.truncated?.stub ? (
+            <View key={part.id}>
+              {!!part.text && <ReasoningBlock text={part.text} isDark={isDark} />}
+              <StubRow part={part} isDark={isDark} onLoad={loadPart} couldntLoad={!!couldntLoad?.[part.id]} />
             </View>
-          ))}
+          ) : (
+            <ReasoningBlock
+              key={part.id}
+              text={part.text ?? ""}
+              isDark={isDark}
+              truncated={part.truncated}
+              partID={part.id}
+              onLoadFull={loadFull}
+              couldntLoad={!!couldntLoad?.[part.id]}
+            />
+          ),
+          )}
+
+        {/* Message text (per part, #331 §3) */}
+        {textParts.map((part) => {
+          const text = part.text ?? ""
+          if (part.truncated?.stub) {
+            return (
+              <View key={part.id}>
+                {text.length > 0 &&
+                  (isUser ? (
+                    <LinkifiedText text={text} style={[s.messageText, isDark && s.textWhite]} selectable={Platform.OS === "ios"} isDark={isDark} />
+                  ) : (
+                    <View style={s.markdownWrap}>
+                      <Markdown live={live}>{text}</Markdown>
+                    </View>
+                  ))}
+                <StubRow part={part} isDark={isDark} onLoad={loadPart} couldntLoad={!!couldntLoad?.[part.id]} />
+              </View>
+            )
+          }
+          if (!isUser) {
+            return (
+              <View key={part.id} style={s.markdownWrap}>
+                <Markdown
+                  truncated={part.truncated}
+                  partID={part.id}
+                  onLoadFull={loadFull}
+                  live={live}
+                  couldntLoad={!!couldntLoad?.[part.id]}
+                >
+                  {text}
+                </Markdown>
+              </View>
+            )
+          }
+          // User text: head + marker + tail split (Android selection in a
+          // list row is unreliable, RN#46999 — selection goes through the
+          // "Select text" sheet; bare URLs linkify, issue #284).
+          const headChars = part.truncated?.headChars
+          const head = headChars !== undefined ? text.slice(0, Math.min(headChars, text.length)) : text
+          const tail = headChars !== undefined && headChars < text.length ? text.slice(headChars) : ""
+          return (
+            <View key={part.id}>
+              {head.length > 0 && (
+                <LinkifiedText text={head} style={[s.messageText, isDark && s.textWhite]} selectable={Platform.OS === "ios"} isDark={isDark} />
+              )}
+              {part.truncated && (
+                <View testID={`part-truncated-${part.id}`} style={[s.stubRow, isDark && s.stubRowDark]}>
+                  <Text style={[s.stubText, isDark && s.stubTextDark]}>
+                    {t("session.partTruncated", { size: formatSize(part.truncated.originalBytes) })}
+                  </Text>
+                  {loadFull && (
+                    <TouchableOpacity onPress={() => loadFull(part.id)} hitSlop={8} testID={`part-load-full-${part.id}`}>
+                      <Text style={s.loadText}>{t("session.loadFull")}</Text>
+                    </TouchableOpacity>
+                  )}
+                  {!!couldntLoad?.[part.id] && (
+                    <Text testID={`part-couldnt-load-${part.id}`} style={[s.stubText, isDark && s.stubTextDark]}>
+                      {t("session.couldntLoadPart")}
+                    </Text>
+                  )}
+                </View>
+              )}
+              {tail.length > 0 && (
+                <LinkifiedText text={tail} style={[s.messageText, isDark && s.textWhite]} selectable={Platform.OS === "ios"} isDark={isDark} />
+              )}
+            </View>
+          )
+        })}
 
         {/* Tool calls. Grouped modes fold reasoning + tools into one
-            ActivityGroup (issue #320); the direct path below is the
-            pre-#320 rendering, unchanged. */}
+            ActivityGroup (issue #320); the direct path is the #331
+            per-card rendering with hydration affordances. Grouped
+            rendering threads the same affordances through (#331 §2.5):
+            stub tools load via loadPart, truncated tools/reasoning via
+            loadFull, exactly as in direct mode. */}
         {grouped ? (
           <ActivityGroup
             parts={parts}
             reasoning={reasoning}
+            reasoningParts={reasoningParts}
             toolParts={toolParts}
             isDark={isDark}
             variant={presentation === "chip" ? "chip" : "group"}
             expanded={activityExpanded}
             onToggle={() => onToggleActivity?.(message.id)}
             live={live}
+            onLoadFull={loadFull}
+            onLoadPart={loadPart}
+            couldntLoad={couldntLoad}
           />
         ) : (
           <>
             {visibleTools.map((tool) => (
-              <ToolCallCard key={tool.id} tool={tool} isDark={isDark} />
+              <ToolCallCard
+                key={tool.id}
+                tool={tool}
+                isDark={isDark}
+                onLoadFull={tool.truncated?.stub ? loadPart : loadFull}
+                couldntLoad={!!couldntLoad?.[tool.id]}
+              />
             ))}
             {visibleTools.length < toolParts.length && (
               <TouchableOpacity
@@ -313,6 +381,25 @@ function MessageBubble({
               </TouchableOpacity>
             )}
           </>
+        )}
+
+        {/* Parts dropped by the per-message cap (#331 §2.5) */}
+        {droppedCount > 0 && (
+          <View testID={`parts-dropped-${message.id}`} style={[s.stubRow, isDark && s.stubRowDark]}>
+            <Text style={[s.stubText, isDark && s.stubTextDark]}>
+              {t("session.partsDropped", { count: droppedCount })}
+            </Text>
+            {onLoadMessage && (
+              <TouchableOpacity onPress={() => onLoadMessage(message.id)} hitSlop={8} testID={`parts-load-${message.id}`}>
+                <Text style={s.loadText}>{t("session.loadPart")}</Text>
+              </TouchableOpacity>
+            )}
+            {!!couldntLoad?.[message.id] && (
+              <Text testID={`part-couldnt-load-${message.id}`} style={[s.stubText, isDark && s.stubTextDark]}>
+                {t("session.couldntLoadPart")}
+              </Text>
+            )}
+          </View>
         )}
 
         {/* Run-level failure (assistant message carries `error` when the agent
@@ -370,9 +457,11 @@ function MessageBubble({
     if (prev.timestampLocale !== next.timestampLocale) return false
     if (prev.onSelectText !== next.onSelectText) return false
     if (prev.onEdit !== next.onEdit) return false
-    // The compaction indicator flips running -> done/failed when the summary
-    // settles, long after the message itself stopped changing.
-    if (prev.compaction !== next.compaction) return false
+    if (prev.droppedCount !== next.droppedCount) return false
+    if (prev.onLoadFull !== next.onLoadFull) return false
+    if (prev.onLoadPart !== next.onLoadPart) return false
+    if (prev.onLoadMessage !== next.onLoadMessage) return false
+    if (prev.couldntLoad !== next.couldntLoad) return false
     // Chat display mode + group expansion (issue #320): a mode switch or a
     // group toggle must re-render even when parts are unchanged. The group
     // summary itself derives from parts, covered by the sweep below.
@@ -397,19 +486,6 @@ const s = StyleSheet.create({
   userDark: { backgroundColor: "#1a1a1a" },
   assistant: { backgroundColor: "#f0f0ff" },
   assistantDark: { backgroundColor: "#1a1a2e" },
-
-  compaction: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 4,
-  },
-  compactionText: { fontSize: 12, color: "#8b5cf6" },
-  compactionTextDark: { color: "#a78bfa" },
-  compactionMuted: { color: "#999999" },
-  compactionMutedDark: { color: "#666666" },
-  compactionFailed: { color: "#f97316" },
-  compactionFailedDark: { color: "#fb923c" },
 
   header: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   role: { fontSize: 13, fontWeight: "600", color: "#666666" },
@@ -455,6 +531,20 @@ const s = StyleSheet.create({
   toolShowMore: { paddingHorizontal: 12, paddingVertical: 8, alignItems: "center" },
   toolShowMoreText: { fontSize: 12, color: "#8b5cf6", fontWeight: "600" },
   toolShowMoreTextDark: { color: "#a78bfa" },
+
+  // Stub / truncation rows (#331 §2.5)
+  stubRow: {
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d4d4d4",
+    backgroundColor: "#fafafa",
+  },
+  stubRowDark: { borderColor: "#404040", backgroundColor: "#1a1a1a" },
+  stubText: { fontSize: 13, color: "#525252" },
+  stubTextDark: { color: "#d4d4d4" },
+  loadText: { color: "#8b5cf6", fontSize: 13, fontWeight: "600", paddingTop: 6 },
 
   tokens: { fontSize: 11, color: "#999999", marginTop: 8 },
   tokensDark: { color: "#666666" },
