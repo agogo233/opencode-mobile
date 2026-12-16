@@ -691,3 +691,59 @@ test("streaming usage: step-end dedupe set is FIFO-bounded (#343 + #331)", () =>
   // double-adds one step (the next session.usage total supersedes it).
   assert.equal(costOf(t.translate(ended("evt-end-0"))), 5001)
 })
+
+test("v2 compaction messages map to summary assistant messages and drive compaction state", () => {
+  const out = toMessageWithParts([
+    {
+      id: "cmp_1",
+      sessionID: "ses_1",
+      type: "compaction",
+      status: "completed",
+      reason: "auto",
+      summary: "Summary of earlier conversation",
+      time: { created: 10, completed: 11 },
+    },
+  ])
+  assert.equal(out.length, 1)
+  const m = out[0]
+  assert.equal(m.info.role, "assistant")
+  assert.equal(m.info.summary, true)
+  assert.equal(m.info.parentID, "cmp_1")
+  assert.equal(m.info.finish, "compaction")
+  assert.deepEqual(m.parts.map((p) => p.type), ["text", "compaction"])
+  assert.equal(m.parts[0].text, "Summary of earlier conversation")
+
+  // compactionIDsOf (stores/sessions.ts) derives round IDs from compaction parts.
+  const parts: Record<string, typeof m.parts> = {}
+  for (const item of out) parts[item.info.id] = item.parts
+  const compactionIDs = Object.keys(parts).filter((id) => parts[id]!.some((p) => p.type === "compaction"))
+  const state = deriveCompaction(
+    out.map((item) => item.info),
+    compactionIDs,
+    false,
+  )
+  assert.equal(state.byID["cmp_1"], "done")
+  assert.equal(state.anyRunning, false)
+})
+
+test("v2 failed/running compaction maps error and pending state", () => {
+  const failed = toMessageWithParts([
+    {
+      id: "cmp_f",
+      type: "compaction",
+      status: "failed",
+      reason: "manual",
+      error: { message: "boom" },
+      summary: "",
+      time: { created: 1 },
+    },
+  ])
+  assert.equal(failed[0].info.error?.message, "boom")
+  assert.equal(failed[0].info.finish, undefined)
+
+  const running = toMessageWithParts([
+    { id: "cmp_r", type: "compaction", status: "running", reason: "auto", summary: "partial", time: { created: 1 } },
+  ])
+  assert.equal(running[0].info.finish, undefined)
+  assert.equal(running[0].parts[0].text, "partial")
+})

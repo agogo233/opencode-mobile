@@ -795,7 +795,7 @@ project: {
       read: (params: { path: string }) => {
         const query = new URLSearchParams({ path: params.path })
         if (config.directory) query.set("directory", config.directory)
-        return request<FileContent>(config, `/file/content?${query.toString()}`)
+        return request<FileContent>(config, `/api/file/content?${query.toString()}`)
       },
       // Search file names inside this client's directory (server-side
       // ripgrep-style lookup). Resolves to [] on servers without
@@ -806,7 +806,7 @@ project: {
         if (params.limit) q.set("limit", String(params.limit))
         if (config.directory) q.set("directory", config.directory)
         try {
-          return await request<string[]>(config, `/find/file?${q.toString()}`)
+          return await request<string[]>(config, `/api/find/file?${q.toString()}`)
         } catch (err) {
           if (err instanceof ApiError && err.status === 404) return []
           throw err
@@ -822,7 +822,7 @@ project: {
           const q = new URLSearchParams()
           if (config.directory) q.set("directory", config.directory)
           const qs = q.toString()
-          return await request<GitFileStatus[]>(config, qs ? `/file/status?${qs}` : "/file/status")
+          return await request<GitFileStatus[]>(config, qs ? `/api/file/status?${qs}` : "/api/file/status")
         } catch (err) {
           if (err instanceof ApiError && err.status === 404) return null
           throw err

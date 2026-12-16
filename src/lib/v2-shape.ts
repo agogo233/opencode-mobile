@@ -521,6 +521,45 @@ export interface ShapeRowOptions {
  * rows return null.
  */
 export function shapeV2Row(m: V2Message, trunc?: TruncationIndex, opts?: ShapeRowOptions): MessageWithParts | null {
+  // v2 represents a compaction round as its own message type (status:
+  // running/completed/failed, summary text). Map it back to the v1-shaped
+  // summary assistant message so the chat keeps the compaction boundary.
+  // The extra compaction part is the round marker consumed by
+  // compactionIDsOf; parentID links the summary to that round.
+  if (m.type === "compaction") {
+    const capped = capMessageWithParts(
+      {
+        id: m.id,
+        sessionID: m.sessionID ?? "",
+        role: "assistant",
+        parentID: m.parentID ?? m.id,
+        summary: true,
+        time: { created: m.time?.created ?? 0, completed: m.time?.completed },
+        agent: m.agent,
+        modelID: m.model?.id,
+        providerID: m.model?.providerID,
+        cost: m.cost,
+        tokens: m.tokens
+          ? {
+              input: m.tokens.input,
+              output: m.tokens.output,
+              reasoning: m.tokens.reasoning,
+              cache: m.tokens.cache,
+            }
+          : undefined,
+        error: m.status === "failed" && m.error ? { message: structuredErrorMessage(m.error) } : undefined,
+        // v2 has no finish reason for compaction; synthesize one so
+        // deriveCompaction can tell a completed round from a pending one.
+        finish: m.status === "completed" ? "compaction" : undefined,
+      },
+      [
+        { id: `${m.id}-text-0`, messageID: m.id, type: "text", text: m.summary ?? "" },
+        { id: `${m.id}-compaction-0`, messageID: m.id, type: "compaction" },
+      ],
+      { partTrunc: undefined, targetPartID: opts?.targetPartID, targetMessage: opts?.targetMessage },
+    )
+    return { info: capped.info, parts: capped.parts, droppedPartCount: capped.droppedPartCount }
+  }
   if (m.type === "user") {
     const shaped = userParts(m.id, m, trunc)
     const capped = capMessageWithParts(
