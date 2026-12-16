@@ -94,8 +94,8 @@ android {
         // (gomobile -androidapi 26) requires API 26+.
         minSdkVersion 26
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 59
-        versionName "0.5.0"
+        versionCode 61
+        versionName "0.5.1"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
         // Embedded Tailscale AAR ABIs. Default ships arm64 devices only; CI

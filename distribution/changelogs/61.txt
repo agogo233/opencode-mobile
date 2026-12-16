@@ -1,0 +1,4 @@
+v0.5.1 — Stability update
+
+• Fixed crashes when switching between long chats on Android (#357).
+• Includes upstream 0.4.32/0.4.33 fixes (large chats, message times, usage stats).
