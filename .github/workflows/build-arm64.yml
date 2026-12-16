@@ -94,9 +94,7 @@ jobs:
         run: rm -rf android/app/build/generated android/build/generated android/app/build/intermediates
 
       - name: Expo prebuild
-        # Play Store 包名查重可达时会交互询问 "Continue?"（cc.agentlabs.opencode
-        # 已被上游占用）；非交互 CI 直接报错退出。喂一个 'y' 自动确认。
-        run: printf 'y\n' | npx expo prebuild --platform android --no-install
+        run: npx expo prebuild --platform android --no-install
 
       - name: Setup signing
         run: |
