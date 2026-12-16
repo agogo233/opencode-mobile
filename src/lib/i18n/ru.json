@@ -306,6 +306,8 @@
     "lastConnected": "Последнее подключение: {{date}}",
     "actionsAlert": {
       "message": "Что вы хотите сделать?",
+      "copy": "Скопировать URL",
+      "copied": "URL скопирован",
       "edit": "Изменить"
     },
     "empty": {

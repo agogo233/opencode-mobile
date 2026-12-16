@@ -412,6 +412,8 @@
     "lastConnected": "上次连接：{{date}}",
     "actionsAlert": {
       "message": "您想执行什么操作？",
+      "copy": "复制 URL",
+      "copied": "URL 已复制",
       "edit": "编辑"
     },
     "empty": {

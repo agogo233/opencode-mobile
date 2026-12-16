@@ -412,6 +412,8 @@
     "lastConnected": "最終接続：{{date}}",
     "actionsAlert": {
       "message": "どうしますか？",
+      "copy": "URLをコピー",
+      "copied": "URLをコピーしました",
       "edit": "編集"
     },
     "empty": {

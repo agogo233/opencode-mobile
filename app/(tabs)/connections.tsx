@@ -1,5 +1,6 @@
 import { useCallback } from "react"
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, useColorScheme, Alert } from "react-native"
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, useColorScheme, Alert, Platform, ToastAndroid } from "react-native"
+import * as Clipboard from "expo-clipboard"
 import { router, useFocusEffect } from "expo-router"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
@@ -35,9 +36,19 @@ function ConnectionItem({
           ? "shield-checkmark"
           : "cloud"
 
+  const handleCopy = async () => {
+    try {
+      await Clipboard.setStringAsync(connection.url)
+      if (Platform.OS === "android") ToastAndroid.show(t("connectionsList.actionsAlert.copied"), ToastAndroid.SHORT)
+    } catch {
+      // clipboard optional
+    }
+  }
+
   const handleLongPress = () => {
     Alert.alert(connection.name, t("connectionsList.actionsAlert.message"), [
       { text: t("common.cancel"), style: "cancel" },
+      { text: t("connectionsList.actionsAlert.copy"), onPress: () => void handleCopy() },
       { text: t("connectionsList.actionsAlert.edit"), onPress: onEdit },
       { text: t("common.delete"), style: "destructive", onPress: onDelete },
     ])

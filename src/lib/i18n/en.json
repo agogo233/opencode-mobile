@@ -412,6 +412,8 @@
     "lastConnected": "Last connected: {{date}}",
     "actionsAlert": {
       "message": "What would you like to do?",
+      "copy": "Copy URL",
+      "copied": "URL copied",
       "edit": "Edit"
     },
     "empty": {
