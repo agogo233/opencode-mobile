@@ -410,6 +410,8 @@
   },
   "connectionsList": {
     "activeBadge": "نشط",
+    "relayBadge": "وضع الترحيل",
+    "directBadge": "الوضع المباشر",
     "lastConnected": "آخر اتصال: {{date}}",
     "actionsAlert": {
       "message": "ماذا تريد أن تفعل؟",

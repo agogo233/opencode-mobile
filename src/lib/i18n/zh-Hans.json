@@ -410,6 +410,8 @@
   },
   "connectionsList": {
     "activeBadge": "当前使用",
+    "relayBadge": "中继模式",
+    "directBadge": "直连模式",
     "lastConnected": "上次连接：{{date}}",
     "actionsAlert": {
       "message": "您想执行什么操作？",

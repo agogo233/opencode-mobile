@@ -304,6 +304,8 @@
   },
   "connectionsList": {
     "activeBadge": "Активно",
+    "relayBadge": "Релейный режим",
+    "directBadge": "Прямой режим",
     "lastConnected": "Последнее подключение: {{date}}",
     "actionsAlert": {
       "message": "Что вы хотите сделать?",

@@ -410,6 +410,8 @@
   },
   "connectionsList": {
     "activeBadge": "使用中",
+    "relayBadge": "中継モード",
+    "directBadge": "直接モード",
     "lastConnected": "最終接続：{{date}}",
     "actionsAlert": {
       "message": "どうしますか？",

@@ -15,6 +15,7 @@ function ConnectionItem({
   connection,
   isDark,
   isActive,
+  directMode,
   onSelect,
   onEdit,
   onDelete,
@@ -22,6 +23,7 @@ function ConnectionItem({
   connection: ServerConnection
   isDark: boolean
   isActive: boolean
+  directMode: boolean
   onSelect: () => void
   onEdit: () => void
   onDelete: () => void
@@ -88,12 +90,21 @@ function ConnectionItem({
             </View>
           )}
         </View>
-        <Text
-          style={[styles.connectionUrl, isDark && styles.metaDark, isActive && styles.connectionUrlActive]}
-          numberOfLines={1}
-        >
-          {connection.url}
-        </Text>
+        <View style={styles.connectionUrlRow}>
+          <Text
+            style={[styles.connectionUrl, isDark && styles.metaDark, isActive && styles.connectionUrlActive]}
+            numberOfLines={1}
+          >
+            {connection.url}
+          </Text>
+          {connection.type === "tailscale" && (
+            <View style={[styles.modeBadge, isDark && styles.modeBadgeDark]}>
+              <Text style={[styles.modeBadgeText, isDark && styles.modeBadgeTextDark]}>
+                {directMode ? t("connectionsList.directBadge") : t("connectionsList.relayBadge")}
+              </Text>
+            </View>
+          )}
+        </View>
         {connection.lastConnected && (
           <Text style={[styles.connectionMeta, isDark && styles.metaDark]}>
             {t("connectionsList.lastConnected", { date: new Date(connection.lastConnected).toLocaleDateString() })}
@@ -136,6 +147,7 @@ export default function ConnectionsScreen() {
   const activeConnection = useConnections((s) => s.activeConnection)
   const setActiveConnection = useConnections((s) => s.setActiveConnection)
   const removeConnection = useConnections((s) => s.removeConnection)
+  const directMode = useTailscale((s) => s.directMode)
   const { pageSize, setPageSize } = useSettings()
 
   // Refresh the embedded node status whenever the list is shown — the store's
@@ -172,6 +184,7 @@ export default function ConnectionsScreen() {
             connection={item}
             isDark={isDark}
             isActive={activeConnection?.id === item.id}
+            directMode={directMode}
             onSelect={() => setActiveConnection(item.id)}
             onEdit={() => router.push(`/connection/${item.id}`)}
             onDelete={() => handleDelete(item)}
@@ -355,10 +368,33 @@ const styles = StyleSheet.create({
   connectionUrl: {
     fontSize: 13,
     color: "#666666",
-    marginTop: 2,
+    flexShrink: 1,
   },
   connectionUrlActive: {
     color: "#888888",
+  },
+  connectionUrlRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 2,
+  },
+  modeBadge: {
+    backgroundColor: "#e0f2fe",
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  modeBadgeDark: {
+    backgroundColor: "#0c2d48",
+  },
+  modeBadgeText: {
+    color: "#0369a1",
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  modeBadgeTextDark: {
+    color: "#7dd3fc",
   },
   connectionMeta: {
     fontSize: 12,

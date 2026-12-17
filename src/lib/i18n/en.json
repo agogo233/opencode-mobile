@@ -410,6 +410,8 @@
   },
   "connectionsList": {
     "activeBadge": "Active",
+    "relayBadge": "Relay mode",
+    "directBadge": "Direct mode",
     "lastConnected": "Last connected: {{date}}",
     "actionsAlert": {
       "message": "What would you like to do?",
