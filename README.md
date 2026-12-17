@@ -72,7 +72,7 @@ OpenCode Mobile is a React Native / Expo app that brings the power of the [openc
 
 ## Get OpenCode Mobile
 
-Package: `cc.agentlabs.opencode` · Android only · this fork builds an APK via CI
+Package: `cc.agentlabs.opencode` · Android only · current version v0.5.1 · this fork builds an APK via CI
 
 | Channel | Status | How |
 |---|---|---|
@@ -145,7 +145,7 @@ OpenCode Mobile is a thin client. It speaks the opencode HTTP + SSE API: listing
 
 ## Project Status
 
-**Current version: v0.5.0**
+**Current version: v0.5.1**
 
 | Feature | Status |
 |---|---|
