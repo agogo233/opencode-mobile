@@ -624,8 +624,10 @@ func (f *Forwarder) GetTailscaleIPv6() string {
 // Close aborts its Up wait and the owning connect goroutine tears the server
 // down itself, so Close never enters tsnet's Start/Up critical section.
 func (f *Forwarder) Close() {
-	f.StopSocks5()
-	f.StopAll()
+	// Mark closed BEFORE stopping listeners: StartForward/StartSocks5 hold
+	// f.mu across their phase check and listener install, so once the phase
+	// flips, no new listener can slip in after the stops below have run
+	// (the old order leaked exactly such a listener).
 	f.mu.Lock()
 	server := f.server
 	phase := f.phase
@@ -637,6 +639,8 @@ func (f *Forwarder) Close() {
 	f.loginURL = ""
 	f.localAddresses = nil
 	f.mu.Unlock()
+	f.StopSocks5()
+	f.StopAll()
 	if cancel != nil {
 		cancel()
 	}

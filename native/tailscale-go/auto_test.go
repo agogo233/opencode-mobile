@@ -1,6 +1,11 @@
 package mobiletsnet
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"tailscale.com/tsnet"
+)
 
 func TestParseTarget(t *testing.T) {
 	cases := []struct {
@@ -54,5 +59,39 @@ func TestConfigureControlValidatesURL(t *testing.T) {
 	}
 	if err := f.ConfigureControl("tskey-auth-test", "https://headscale.example.com", "android", t.TempDir()); err != nil {
 		t.Fatalf("ConfigureControl() error = %v", err)
+	}
+}
+
+// Stopping an HTTPS forward is routine (every relay client rebuild), so it
+// must not record a phantom error: StopForward cancels then closes the
+// listener, and the ctx-watcher's srv.Close() usually loses that race —
+// Serve then reports net.ErrClosed, a normal shutdown, not a failure.
+func TestHTTPForwardStopLeavesNoPhantomError(t *testing.T) {
+	f := New()
+	f.mu.Lock()
+	f.server = &tsnet.Server{}
+	f.phase = "connected"
+	f.mu.Unlock()
+
+	id, err := f.StartForwardAuto("https://100.64.0.1:4096", 0)
+	if err != nil {
+		t.Fatalf("StartForwardAuto() error = %v", err)
+	}
+	f.forwardMu.RLock()
+	item := f.forwards[id]
+	f.forwardMu.RUnlock()
+	if item == nil {
+		t.Fatal("http forward was not registered")
+	}
+	if err := f.StopForward(id); err != nil {
+		t.Fatalf("StopForward() error = %v", err)
+	}
+	select {
+	case <-item.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("http forward did not stop")
+	}
+	if got := f.GetLastError(); got != "" {
+		t.Fatalf("stopping the forward recorded lastError %q, want none", got)
 	}
 }

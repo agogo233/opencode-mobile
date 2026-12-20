@@ -129,6 +129,10 @@ func (f *Forwarder) startHTTPForwardID(targetURL string, port, localPort int) (s
 	go func() {
 		defer close(item.done)
 		defer func() {
+			// Wake the ctx-watcher below so it exits with this goroutine
+			// instead of blocking on ctx forever (no StopForward path
+			// remains once this entry leaves the map).
+			item.cancel()
 			_ = listener.Close()
 			f.forwardMu.Lock()
 			if f.forwards[item.ID] == item {
@@ -136,8 +140,15 @@ func (f *Forwarder) startHTTPForwardID(targetURL string, port, localPort int) (s
 			}
 			f.forwardMu.Unlock()
 		}()
-		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			f.setLastErr(fmt.Errorf("http forward %s: %w", item.ID, err))
+		// ErrServerClosed and net.ErrClosed are both normal shutdowns:
+		// StopForward closes the listener directly, and the watcher
+		// (srv.Close) usually loses that race — recording it as an
+		// error would surface a phantom failure in the UI.
+		if err := srv.Serve(listener); err != nil {
+			shutdown := errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed)
+			if !shutdown {
+				f.setLastErr(fmt.Errorf("http forward %s: %w", item.ID, err))
+			}
 		}
 	}()
 	go func() {

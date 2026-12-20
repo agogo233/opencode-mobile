@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,6 +224,73 @@ func TestCloseIsIdempotent(t *testing.T) {
 	f.Close()
 	if got := f.Status().Phase; got != "closed" {
 		t.Fatalf("phase = %q, want closed", got)
+	}
+}
+
+// Close must not leak a listener installed by a concurrent start. The old
+// order (stop listeners, then mark closed under f.mu) let a start that won
+// the lock race install a listener after the stops had already run.
+func TestCloseRacingStartsLeavesNoListener(t *testing.T) {
+	// Deterministic half: listeners installed before Close are stopped by it.
+	f := New()
+	f.mu.Lock()
+	f.server = &tsnet.Server{}
+	f.phase = "connected"
+	f.mu.Unlock()
+	if _, err := f.StartSocks5(0); err != nil {
+		t.Fatalf("StartSocks5() error = %v", err)
+	}
+	if _, err := f.StartForward("100.64.0.1", 4096, 0); err != nil {
+		t.Fatalf("StartForward() error = %v", err)
+	}
+	f.Close()
+	f.forwardMu.RLock()
+	socks, count := f.socks, len(f.forwards)
+	f.forwardMu.RUnlock()
+	if socks != nil || count != 0 {
+		t.Fatalf("Close after starts leaked listeners: socks=%v forwards=%d, want none", socks != nil, count)
+	}
+
+	// Raced half: starts are spawned first so they usually install (or are
+	// refused) around the Close, exercising both interleavings.
+	for range 100 {
+		f := New()
+		f.mu.Lock()
+		f.server = &tsnet.Server{}
+		f.phase = "connected"
+		f.mu.Unlock()
+
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-release
+			_, _ = f.StartSocks5(0)
+		}()
+		go func() {
+			defer wg.Done()
+			<-release
+			_, _ = f.StartForward("100.64.0.1", 4096, 0)
+		}()
+		go func() {
+			defer wg.Done()
+			<-release
+			f.Close()
+		}()
+		close(release)
+		wg.Wait()
+
+		f.forwardMu.RLock()
+		socks := f.socks
+		count := len(f.forwards)
+		f.forwardMu.RUnlock()
+		if socks != nil || count != 0 {
+			t.Fatalf("raced Close leaked listeners: socks=%v forwards=%d, want none", socks != nil, count)
+		}
+		if got := f.GetSocksPort(); got != 0 {
+			t.Fatalf("socks port = %d after raced Close, want 0", got)
+		}
 	}
 }
 
