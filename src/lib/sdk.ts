@@ -15,16 +15,19 @@ import { fetch as expoFetch } from "expo/fetch"
 import { buildRequestHeaders } from "./headers"
 import { SSEParser, SSE_LIVENESS_EVENT_TYPE, SSE_OVERSIZE_DROPPED_EVENT_TYPE } from "./sse"
 import { streamSseText } from "./sse-xhr"
-import { CappedParseError, parseCappedStream, parseCappedString, type TargetScope } from "./capped-json"
+import { CappedParseError, parseCappedStream, parseCappedString, type TargetScope, type TruncationIndex } from "./capped-json"
 import {
   ERROR_TEXT_SLICE,
   ResponseTooLargeError,
   cappedBodyChunks,
+  fastPageBodyMax,
+  peekBody,
   readTextCapped,
   readTextPrefix,
   setGuardedFetchImpl,
   withGuardedFetch,
 } from "./guarded-fetch"
+import { parsePageBodyFast } from "./page-fast-path"
 import { enforcePageBudget } from "./message-merge"
 import { apiErrorFor, isAuthStatus } from "./api-error"
 import { loadSessionList } from "./session-list"
@@ -453,27 +456,56 @@ function createV2Client(config: ClientConfig) {
         let anchorFound = !opts?.anchorID
         let newest: RawPageResult["newest"] = null
         let oldest: RawPageResult["oldest"] = null
-        const result = await parseCappedStream(cappedBodyChunks(response), {
+        // Shape one row exactly the way the streaming parser's onMessageRow
+        // did: track newest/oldest over EVERY row (incl. discarded
+        // pre-anchor rows), drop pre-anchor rows, shape + page-cap the
+        // rest. The fast path below feeds it without a parser truncation
+        // index (a bounded small body has none); the streaming path passes
+        // its per-row index through.
+        const shapePageRow = (row: unknown, trunc?: TruncationIndex) => {
+          const raw = row as V2Message
+          const key = { time: raw.time?.created ?? 0, id: raw.id }
+          if (!newest || key.time > newest.time || (key.time === newest.time && key.id > newest.id)) newest = key
+          if (!oldest || key.time < oldest.time || (key.time === oldest.time && key.id < oldest.id)) oldest = key
+          if (!anchorFound) {
+            if (raw.id === opts?.anchorID) anchorFound = true
+            return
+          }
+          const isTarget = opts?.target?.messageID === raw.id
+          const shaped = shapeV2Row(raw, trunc, {
+            targetMessage: isTarget,
+            targetPartID: isTarget ? opts?.target?.partID : undefined,
+          })
+          if (shaped) {
+            rows.push(shaped)
+            const capped = enforcePageBudget(rows, opts?.target?.messageID)
+            rows.splice(0, rows.length, ...capped)
+          }
+        }
+        // Bounded small-body fast path: native JSON.parse under the peek
+        // bound, then the shared shape + page-cap pipeline above (so
+        // retention bounds are identical to the streaming parser). Over
+        // the bound — or when the body can't be peeked — the SAME reader
+        // continues into the capped parser, byte for byte.
+        const peek = await peekBody(response, fastPageBodyMax())
+        if (peek && peek.kind === "small") {
+          const { rows: rawRows, cursor: nextCursor } = parsePageBodyFast(peek.text)
+          for (const rawRow of rawRows) shapePageRow(rawRow)
+          return {
+            rows,
+            nextCursor,
+            rowCount: rawRows.length,
+            bytesRead: peek.bytesRead,
+            anchorFound,
+            newest,
+            oldest,
+          }
+        }
+        const continued = peek?.kind === "stream" ? peek.chunks : null
+        const result = await parseCappedStream(continued ?? cappedBodyChunks(response), {
           target: opts?.target,
           onMessageRow: (row, trunc) => {
-            const raw = row as V2Message
-            const key = { time: raw.time?.created ?? 0, id: raw.id }
-            if (!newest || key.time > newest.time || (key.time === newest.time && key.id > newest.id)) newest = key
-            if (!oldest || key.time < oldest.time || (key.time === oldest.time && key.id < oldest.id)) oldest = key
-            if (!anchorFound) {
-              if (raw.id === opts?.anchorID) anchorFound = true
-              return
-            }
-            const isTarget = opts?.target?.messageID === raw.id
-            const shaped = shapeV2Row(raw, trunc, {
-              targetMessage: isTarget,
-              targetPartID: isTarget ? opts?.target?.partID : undefined,
-            })
-            if (shaped) {
-              rows.push(shaped)
-              const capped = enforcePageBudget(rows, opts?.target?.messageID)
-              rows.splice(0, rows.length, ...capped)
-            }
+            shapePageRow(row, trunc)
           },
         })
         const cursor = (result.value as { cursor?: { next?: string | null } } | null)?.cursor

@@ -3,6 +3,8 @@ import assert from "node:assert/strict"
 import {
   ResponseTooLargeError,
   cappedBodyChunks,
+  fastPageBodyMax,
+  peekBody,
   readFallbackText,
   readTextCapped,
   readTextPrefix,
@@ -154,4 +156,70 @@ test("withGuardedFetch does not retry deterministic parse trips or non-GETs", as
     CappedParseError,
   )
   assert.equal(dials, 6)
+})
+
+// --- page fast-path peek (#perf): small bodies are read whole and parsed
+// natively; over the bound the SAME reader continues into the capped
+// parser, byte for byte. ---
+
+test("peekBody returns small bodies whole with byte count", async () => {
+  const body = '{"a":1}'
+  const peek = await peekBody(fakeResponse(body), 1024)
+  assert.equal(peek?.kind, "small")
+  assert.equal(peek?.text, body)
+  assert.equal(peek?.bytesRead, new TextEncoder().encode(body).byteLength)
+})
+
+test("peekBody is exact at the bound (<= maxBytes stays small)", async () => {
+  const body = "x".repeat(100)
+  const peek = await peekBody(fakeResponse(body), 100)
+  assert.equal(peek?.kind, "small")
+  assert.equal(peek?.text, body)
+})
+
+test("peekBody over the bound hands back a generator replaying buffered + rest", async () => {
+  const body = "y".repeat(300)
+  const peek = await peekBody(fakeResponse(body, { chunkSize: 100 }), 150)
+  assert.equal(peek?.kind, "stream")
+  const parts: Uint8Array[] = []
+  for await (const c of peek?.chunks ?? (async function* () {})()) {
+    parts.push(c)
+  }
+  assert.equal(new TextDecoder().decode(Buffer.concat(parts)), body)
+})
+
+test("peekBody slices the hand-back at 256 Ki units", async () => {
+  const body = "z".repeat(600 * 1024)
+  const peek = await peekBody(fakeResponse(body, { chunkSize: 600 * 1024 }), 100)
+  assert.equal(peek?.kind, "stream")
+  const sizes: number[] = []
+  for await (const c of peek?.chunks ?? (async function* () {})()) {
+    sizes.push(c.byteLength)
+  }
+  // 600 Ki replayed as 256 + 256 + 88 — every unit within the 256 Ki slice.
+  assert.deepEqual(sizes, [256 * 1024, 256 * 1024, 88 * 1024])
+})
+
+test("peekBody is a no-op without a streaming reader or when disabled", async () => {
+  assert.equal(await peekBody(fakeResponse("x", { streaming: false }), 100), null)
+  assert.equal(await peekBody(fakeResponse("x"), 0), null)
+})
+
+test("peekBody respects the forced-fallback seam", async () => {
+  process.env.EXPO_PUBLIC_FORCE_CAPPED_FALLBACK = "1"
+  try {
+    assert.equal(await peekBody(fakeResponse("x"), 100), null)
+  } finally {
+    delete process.env.EXPO_PUBLIC_FORCE_CAPPED_FALLBACK
+  }
+})
+
+test("fastPageBodyMax honors the env override", () => {
+  process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX = "1024"
+  try {
+    assert.equal(fastPageBodyMax(), 1024)
+  } finally {
+    delete process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX
+  }
+  assert.equal(fastPageBodyMax(), 512 * 1024)
 })

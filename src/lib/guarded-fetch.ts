@@ -267,6 +267,102 @@ export async function* cappedBodyChunks(
   }
 }
 
+// Page fast-path (#perf): typical message pages are small, and the
+// char-by-char capped tokenizer is 3-10x slower than native JSON.parse on
+// them. Bodies up to this bound are read whole and parsed natively, then
+// shaped through the SAME cap pipeline (shape + enforcePageBudget), so the
+// retained-char/byte bounds are unchanged. Over the bound the body streams
+// through the capped parser as before. Set to 0 to disable the fast path.
+export const FAST_PAGE_BODY_MAX = 512 * 1024
+export function fastPageBodyMax(): number {
+  try {
+    const raw = Number(process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX)
+    return Number.isFinite(raw) && raw >= 0 ? raw : FAST_PAGE_BODY_MAX
+  } catch {
+    return FAST_PAGE_BODY_MAX
+  }
+}
+
+export type BodyPeek =
+  | { kind: "small"; text: string; bytesRead: number }
+  | { kind: "stream"; chunks: AsyncGenerator<Uint8Array> }
+
+/**
+ * Peek at a streaming body: accumulate up to `maxBytes`, then hand back
+ * either the decoded text (body fits) or a chunk generator that replays
+ * the buffered reads and continues on the SAME reader (body overflows the
+ * peek bound — the capped parser keeps consuming exactly what
+ * `cappedBodyChunks` would have yielded, no byte re-read, no double lock).
+ * Returns null when the fast path is not usable (no streaming reader, or
+ * the A15 fallback seam is forced) — callers fall back to `cappedBodyChunks`.
+ */
+export async function peekBody(response: Response, maxBytes: number = fastPageBodyMax()): Promise<BodyPeek | null> {
+  if (maxBytes <= 0 || forceCappedFallback()) return null
+  const reader = readerOf(response)
+  if (!reader) return null
+  const buffered: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      buffered.push(value)
+      total += value.byteLength
+      if (total > maxBytes) {
+        // Overflow: replay buffered + continue on the SAME reader; the lock
+        // stays held until the consumer (capped parser) finishes, released
+        // exactly once in peekedChunks' finally. Note: `buffered` then stays
+        // referenced for the whole capped parse (this fork has no native
+        // sink patch, so that is at most one extra native chunk beyond the
+        // documented bound — documented trade-off, same shape as the
+        // 256 Ki slices the parser itself carries).
+        return { kind: "stream", chunks: peekedChunks(buffered, reader) }
+      }
+    }
+  } catch (error) {
+    // Mid-peek transport loss (the chunk-loss races withGuardedFetch
+    // retries): drop the lock before the error propagates, exactly once.
+    reader.releaseLock?.()
+    throw error
+  }
+  // Small body: fully consumed, so the lock can be released right here.
+  reader.releaseLock?.()
+  const bytes = new Uint8Array(total)
+  let off = 0
+  for (const chunk of buffered) {
+    bytes.set(chunk, off)
+    off += chunk.byteLength
+  }
+  return { kind: "small", text: new TextDecoder().decode(bytes), bytesRead: total }
+}
+
+/**
+ * Replay buffered chunks, then keep reading from the same reader; both
+ * halves sliced at 256 Ki so the capped parser's byte accounting sees the
+ * same units as `cappedBodyChunks`. The reader stays locked until the
+ * consumer (or the capped parser) finishes; released exactly once.
+ */
+async function* peekedChunks(buffered: Uint8Array[], reader: ReaderLike): AsyncGenerator<Uint8Array> {
+  try {
+    for (const chunk of buffered) {
+      for (let off = 0; off < chunk.byteLength; off += 256 * 1024) {
+        yield chunk.subarray(off, off + 256 * 1024)
+      }
+    }
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      for (let off = 0; off < value.byteLength; off += 256 * 1024) {
+        yield value.subarray(off, off + 256 * 1024)
+      }
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+}
+
 /** Fallback text read for the capped parser's string entry point (A15). */
 export async function readFallbackText(response: Response): Promise<string> {
   const length = contentLengthOf(response)

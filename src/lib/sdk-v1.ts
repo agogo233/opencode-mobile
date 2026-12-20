@@ -27,11 +27,14 @@ import {
   ERROR_TEXT_SLICE,
   ResponseTooLargeError,
   cappedBodyChunks,
+  fastPageBodyMax,
+  peekBody,
   readTextCapped,
   readTextPrefix,
   setGuardedFetchImpl,
   withGuardedFetch,
 } from "./guarded-fetch"
+import { parsePageBodyFast } from "./page-fast-path"
 import { capMessageInfo, capMessageWithParts, capPart, type PartTruncationInfo } from "./part-caps"
 import { enforcePageBudget, toCarrier } from "./message-merge"
 
@@ -383,27 +386,48 @@ async function fetchMessageRows(
       const shapedRows: MessageWithParts[] = []
       let newest: V1RowsResult["newest"] = null
       let oldest: V1RowsResult["oldest"] = null
-      const result = await parseCappedStream(cappedBodyChunks(response), {
+      // Shape one row exactly the way the streaming parser's onMessageRow
+      // did: newest/oldest over EVERY row, loaded ids fold to id+time
+      // carriers, the rest shape + page-cap. The fast path feeds it
+      // without a parser truncation index (a bounded small body has
+      // none); the streaming path passes its per-row index through.
+      const shapePageRow = (row: unknown, trunc?: TruncationIndex) => {
+        const raw = row as MessageWithParts
+        const key = { time: raw.info?.time?.created ?? 0, id: raw.info?.id ?? "" }
+        if (!newest || key.time > newest.time || (key.time === newest.time && key.id > newest.id)) newest = key
+        if (!oldest || key.time < oldest.time || (key.time === oldest.time && key.id < oldest.id)) oldest = key
+        // Fallback carriers (#331 §4): loaded ids shape to id+time only.
+        if (opts?.loadedIDs?.has(raw.info.id)) {
+          rows.push(toCarrier(raw as never, opts.sessionID ?? raw.info.sessionID) as never)
+          return
+        }
+        const isTarget = opts?.target?.messageID === raw.info.id
+        const shaped = shapeV1Row(raw, trunc, {
+          targetMessage: isTarget,
+          targetPartID: isTarget ? opts?.target?.partID : undefined,
+        })
+        shapedRows.push(shaped)
+        const capped = enforcePageBudget(shapedRows as never, opts?.target?.messageID) as unknown as MessageWithParts[]
+        shapedRows.splice(0, shapedRows.length, ...capped)
+        rows.push(shaped)
+      }
+      // Bounded small-body fast path: native JSON.parse under the peek
+      // bound, then the shared shape + page-cap pipeline above (retention
+      // bounds identical to the streaming parser). Over the bound the SAME
+      // reader continues into the capped parser, byte for byte.
+      const peek = await peekBody(response, fastPageBodyMax())
+      if (peek && peek.kind === "small") {
+        const { rows: rawRows } = parsePageBodyFast(peek.text)
+        for (const rawRow of rawRows) shapePageRow(rawRow)
+        const cappedById = new Map(shapedRows.map((r) => [r.info.id, r]))
+        const out = rows.map((r) => cappedById.get(r.info.id) ?? r)
+        return { rows: out, headers: response.headers, rowCount: rawRows.length, bytesRead: peek.bytesRead, newest, oldest }
+      }
+      const continued = peek?.kind === "stream" ? peek.chunks : null
+      const result = await parseCappedStream(continued ?? cappedBodyChunks(response), {
         target: opts?.target,
         onMessageRow: (row, trunc) => {
-          const raw = row as MessageWithParts
-          const key = { time: raw.info?.time?.created ?? 0, id: raw.info?.id ?? "" }
-          if (!newest || key.time > newest.time || (key.time === newest.time && key.id > newest.id)) newest = key
-          if (!oldest || key.time < oldest.time || (key.time === oldest.time && key.id < oldest.id)) oldest = key
-          // Fallback carriers (#331 §4): loaded ids shape to id+time only.
-          if (opts?.loadedIDs?.has(raw.info.id)) {
-            rows.push(toCarrier(raw as never, opts.sessionID ?? raw.info.sessionID) as never)
-            return
-          }
-          const isTarget = opts?.target?.messageID === raw.info.id
-          const shaped = shapeV1Row(raw, trunc, {
-            targetMessage: isTarget,
-            targetPartID: isTarget ? opts?.target?.partID : undefined,
-          })
-          shapedRows.push(shaped)
-          const capped = enforcePageBudget(shapedRows as never, opts?.target?.messageID) as unknown as MessageWithParts[]
-          shapedRows.splice(0, shapedRows.length, ...capped)
-          rows.push(shaped)
+          shapePageRow(row, trunc)
         },
       })
       // Fold page-ladder results back into row order (carriers untouched).
