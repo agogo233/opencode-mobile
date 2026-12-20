@@ -114,7 +114,11 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
 
   useFocusEffect(
     useCallback(() => {
-      if (parentId) void loadChildren(parentId)
+      if (!parentId) return
+      // Defer the children list fetch out of the push transition window
+      // (#perf): it is a full session.list parse that overlaps first paint.
+      const timer = setTimeout(() => void loadChildren(parentId), 350)
+      return () => clearTimeout(timer)
     }, [parentId, loadChildren]),
   )
 
