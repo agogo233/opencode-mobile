@@ -68,6 +68,10 @@ interface TailscaleState {
   // targetUrl in the native allowlist. True when the target may be reached
   // through the embedded node.
   ensureDirectTarget: (targetUrl: string) => Promise<boolean>
+  // Release a direct-connect target from the native allowlist. Serialized
+  // with registrations so an unregister can never land after (and erase) a
+  // later register of the same target.
+  unregisterDirectTarget: (target: string) => Promise<void>
   // Observe the node until it reports connected (bounded wait). Never starts
   // or stops anything — a failed control connection is not retried here, the
   // caller decides what to do with the answer. False on timeout, error or a
@@ -82,7 +86,8 @@ function randomDeviceName(): string {
   return `opencode-${Math.random().toString(36).slice(2, 6)}`
 }
 
-// Serialize ALL mutating ops (ensureForward / start / stop / releaseForward)
+// Serialize ALL mutating ops (ensureForward / ensureDirectTarget /
+// unregisterDirectTarget / start / stop / releaseForward)
 // so concurrent client builds can neither create duplicate loopback forwards
 // nor race a user-triggered stop/reconfigure mid-flight.
 let opChain: Promise<unknown> = Promise.resolve()
@@ -278,6 +283,15 @@ async function doEnsureDirectTarget(targetUrl: string): Promise<boolean> {
   return true
 }
 
+async function doUnregisterDirectTarget(target: string): Promise<void> {
+  const native = tailscaleNative()
+  if (!native) return
+  // Best-effort: a failed release leaves a dormant allowlist entry (routed
+  // through a stopped node it fails closed); never throw into callers that
+  // fire this out of band of a client build.
+  await native.unregisterDirectHost(target).catch(() => {})
+}
+
 function applyStatus(status: TailscaleStatus) {
   return {
     phase: status.phase,
@@ -370,6 +384,8 @@ export const useTailscale = create<TailscaleState>((set) => ({
   ensureForward: (targetUrl) => enqueue(() => doEnsureForward(targetUrl)),
 
   ensureDirectTarget: (targetUrl) => enqueue(() => doEnsureDirectTarget(targetUrl)),
+
+  unregisterDirectTarget: (target) => enqueue(() => doUnregisterDirectTarget(target)),
 
   // Deliberately NOT on the serialized op chain: this only observes status,
   // so chaining it would freeze user-initiated start/stop behind the whole

@@ -10,6 +10,7 @@ import path from "node:path"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(here, "connections.ts"), "utf8")
+const tsSrc = readFileSync(path.join(here, "tailscale.ts"), "utf8")
 
 test("updateConnection releases the old target when the type or URL changes", () => {
   // A type change (tailscale -> local) must unregister the host:port even when
@@ -19,8 +20,27 @@ test("updateConnection releases the old target when the type or URL changes", ()
 })
 
 test("a failed direct-connect probe rolls back its allowlist registration", () => {
-  assert.match(src, /connection\.type === "tailscale" && useTailscale\.getState\(\)\.directMode/)
-  assert.match(src, /!others\.some\(\(c\) => c\.id !== connection\.id && directTargetFromUrl\(c\.url\) === target\)/)
+  // Anchor the assertions to the probe rollback block itself (from its
+  // leading comment to the error-message line right after it).
+  const start = src.indexOf("A failed direct-connect probe")
+  const rollback = src.slice(start, src.indexOf("const message", start))
+  assert.match(rollback, /connection\.type === "tailscale" && useTailscale\.getState\(\)\.directMode/)
+  // The ownership check must count the tested connection's own persisted
+  // record: excluding it unregisters a target a saved connection still
+  // owns, permanently breaking its direct-mode client. Drafts (absent
+  // from the store) and failed URL edits still roll back.
+  assert.match(rollback, /!saved\.some\(\(c\) => directTargetFromUrl\(c\.url\) === target\)/)
+  assert.doesNotMatch(rollback, /c\.id !== connection\.id/, "no self-exclusion in the probe rollback")
+})
+
+test("direct unregister goes through the serialized tailscale op chain", () => {
+  // The connections store must never call the native unregister out of
+  // band, or it can land after a serialized register of the same target.
+  // Call-form match tolerates mentions of the name in comments.
+  assert.doesNotMatch(src, /\.unregisterDirectHost\(/, "connections store must not call the native unregister directly")
+  assert.equal((src.match(/\.unregisterDirectTarget\(/g) ?? []).length, 3, "all three release sites route through the store action")
+  assert.match(tsSrc, /unregisterDirectTarget: \(target\) => enqueue\(\(\) => doUnregisterDirectTarget\(target\)\)/)
+  assert.match(tsSrc, /native\.unregisterDirectHost\(target\)/, "the action forwards its target to the native unregister")
 })
 
 test("the active tailscale client is rebuilt when the node comes back", () => {

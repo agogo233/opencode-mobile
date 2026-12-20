@@ -415,7 +415,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     if (removed?.type === "tailscale") {
       const target = directTargetFromUrl(removed.url)
       if (target && !connections.some((c) => c.type === "tailscale" && directTargetFromUrl(c.url) === target)) {
-        void tailscaleNative()?.unregisterDirectHost(target).catch(() => {})
+        void useTailscale.getState().unregisterDirectTarget(target)
       }
     }
 
@@ -550,13 +550,18 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       // A failed direct-connect probe left this target registered in the
       // allowlist (resolveBaseUrl registers it as a side effect). Release it
       // so an abandoned or dead target stops routing through the node — but
-      // only when no other connection owns the same target, and only for a
-      // tailscale draft (a re-saved connection re-registers on its next use).
+      // only when NO saved connection owns that target. A saved connection
+      // re-tested with its stored URL still owns the target (including the
+      // connection being tested itself, whose persisted record counts):
+      // unregistering it would permanently break its direct-mode client,
+      // because no re-registration path fires while the node stays
+      // connected. Drafts (not in the store) and failed URL edits still
+      // roll back here.
       if (connection.type === "tailscale" && useTailscale.getState().directMode) {
         const target = directTargetFromUrl(connection.url)
-        const others = get().connections.filter((c) => c.type === "tailscale")
-        if (target && !others.some((c) => c.id !== connection.id && directTargetFromUrl(c.url) === target)) {
-          void tailscaleNative()?.unregisterDirectHost(target).catch(() => {})
+        const saved = get().connections.filter((c) => c.type === "tailscale")
+        if (target && !saved.some((c) => directTargetFromUrl(c.url) === target)) {
+          void useTailscale.getState().unregisterDirectTarget(target)
         }
       }
       const message = error instanceof Error ? error.message : String(error)
@@ -594,7 +599,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       if (!stillOwns) {
         const oldTarget = directTargetFromUrl(previous.url)
         if (oldTarget && !connections.some((c) => c.id !== id && c.type === "tailscale" && directTargetFromUrl(c.url) === oldTarget)) {
-          void tailscaleNative()?.unregisterDirectHost(oldTarget).catch(() => {})
+          void useTailscale.getState().unregisterDirectTarget(oldTarget)
         }
       }
     }
