@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   View,
   Text,
@@ -44,6 +44,9 @@ export default function TailscaleSettingsScreen() {
   const [hydrated, setHydrated] = useState(false)
   const [copied, setCopied] = useState(false)
   const [loginCopied, setLoginCopied] = useState(false)
+  // Re-entrancy guard for handleToggle's async gaps (confirm dialog,
+  // saveConfig) where the store `busy` flag is not set yet.
+  const toggling = useRef(false)
   // Escape hatch UI: hidden until the user long-presses the Identity heading.
   const [showInsecureToggle, setShowInsecureToggle] = useState(false)
 
@@ -90,8 +93,63 @@ export default function TailscaleSettingsScreen() {
       )
     })
 
+  // Shared insecure-control gate for every save+start path below: blocks
+  // plaintext control servers outright, confirms first when consent was
+  // never granted. Resolves false when the caller must abort.
+  const gateControlUrl = async () => {
+    const decision = controlUrlGate(isInsecureControlUrl(controlUrlInput), allowInsecureControl)
+    if (decision === "block") {
+      Alert.alert(
+        t("settings.tailscale.page.insecureControlBlockedTitle"),
+        t("settings.tailscale.page.insecureControlBlockedMessage"),
+      )
+      return false
+    }
+    if (decision === "confirm") return confirmInsecureControl()
+    return true
+  }
+
   const handleToggle = async () => {
+    if (toggling.current) return
+    toggling.current = true
+    try {
+      await runToggle()
+    } finally {
+      toggling.current = false
+    }
+  }
+
+  const runToggle = async () => {
     if (connected || phase === "connecting") {
+      // A pending mode flip only takes effect across a node restart (the
+      // routing switch and listener reconfigure at start). Ask instead of
+      // silently stopping and discarding the flip. During an enrollment
+      // ("connecting") a restart would reset the approval window, so that
+      // phase just stops below.
+      if (connected && directModeInput !== directMode) {
+        if (!configured) {
+          Alert.alert(t("settings.tailscale.page.notConfiguredTitle"), t("settings.tailscale.page.notConfigured"))
+          return
+        }
+        if (!(await gateControlUrl())) return
+        const restart = await new Promise<boolean>((resolve) => {
+          Alert.alert(t("settings.tailscale.page.modeRestartTitle"), t("settings.tailscale.page.modeRestartMessage"), [
+            { text: t("common.cancel"), style: "cancel", onPress: () => resolve(false) },
+            { text: t("common.ok"), onPress: () => resolve(true) },
+          ])
+        })
+        if (!restart) return
+        await saveConfig({
+          controlUrl: controlUrlInput,
+          authKey: authKeyInput,
+          hostname: hostnameInput,
+          ephemeral: ephemeralInput,
+          directMode: directModeInput,
+        })
+        await stop()
+        if (!(await start())) await refresh()
+        return
+      }
       // Connecting covers a pending keyless enrollment: cancel it instead of
       // stacking another start, which would reset the approval window.
       await stop()
@@ -101,15 +159,7 @@ export default function TailscaleSettingsScreen() {
       Alert.alert(t("settings.tailscale.page.notConfiguredTitle"), t("settings.tailscale.page.notConfigured"))
       return
     }
-    const decision = controlUrlGate(isInsecureControlUrl(controlUrlInput), allowInsecureControl)
-    if (decision === "block") {
-      Alert.alert(
-        t("settings.tailscale.page.insecureControlBlockedTitle"),
-        t("settings.tailscale.page.insecureControlBlockedMessage"),
-      )
-      return
-    }
-    if (decision === "confirm" && !(await confirmInsecureControl())) return
+    if (!(await gateControlUrl())) return
     await saveConfig({
       controlUrl: controlUrlInput,
       authKey: authKeyInput,

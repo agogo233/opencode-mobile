@@ -10,10 +10,11 @@ export interface TailscaleStatus {
   phase: TailscalePhase
   hostname: string
   error: string
-  forwardCount: number
   addresses: { ipv4: string; ipv6: string }
   // Approval link for a pending keyless enrollment (empty otherwise).
   loginUrl?: string
+  // Loopback port of the direct-mode SOCKS5 listener; 0 when not running.
+  socksPort: number
 }
 
 export interface TailscaleForward {
@@ -34,6 +35,9 @@ interface TailscaleNativeModule {
   // Direct-connect mode: routing switch plus the target allowlist. The same
   // allowlist is mirrored into the Go proxy as a second gate.
   setDirectMode(enabled: boolean): Promise<void>
+  // Idempotent lazy (re)start of the direct-mode SOCKS listener; resolves
+  // the live loopback port, or 0 when unavailable.
+  ensureDirectProxy(): Promise<number>
   registerDirectHost(target: string): Promise<void>
   unregisterDirectHost(target: string): Promise<void>
 }

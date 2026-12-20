@@ -51,6 +51,9 @@ interface TailscaleState {
   forwardId: string | null
   forwardPort: number | null
   forwardTarget: string | null
+  // Live loopback port of the direct-mode SOCKS5 listener (0 = down);
+  // surfaced so a dead listener is diagnosable instead of silent.
+  socksPort: number
   // Start/stop in flight
   busy: boolean
 
@@ -280,6 +283,18 @@ async function doEnsureDirectTarget(targetUrl: string): Promise<boolean> {
   } catch {
     return false
   }
+  // The listener is started at node start; a one-off bind failure there
+  // must not silently strand direct mode until the next restart. The
+  // native call is an idempotent no-op while a listener is live.
+  const port = await native.ensureDirectProxy().catch(() => 0)
+  useTailscale.setState({ socksPort: port })
+  // The mode may have flipped while registering (saveConfig), and a dead
+  // listener leaves this registration useless: both fail closed and
+  // release the just-registered target rather than leave it claimed.
+  if (port === 0 || !useTailscale.getState().directMode) {
+    await native.unregisterDirectHost(target).catch(() => {})
+    return false
+  }
   return true
 }
 
@@ -300,6 +315,7 @@ function applyStatus(status: TailscaleStatus) {
     ipv6: status.addresses?.ipv6 ?? "",
     error: status.error ?? "",
     loginUrl: status.loginUrl ?? "",
+    socksPort: status.socksPort ?? 0,
   }
 }
 
@@ -320,6 +336,7 @@ export const useTailscale = create<TailscaleState>((set) => ({
   forwardId: null,
   forwardPort: null,
   forwardTarget: null,
+  socksPort: 0,
   busy: false,
 
   loadConfig: async () => {
@@ -363,6 +380,14 @@ export const useTailscale = create<TailscaleState>((set) => ({
       ephemeral: config.ephemeral,
       directMode: config.directMode,
     })
+    // Sync the native routing switch immediately so the store flag and the
+    // selector can never disagree — but only while the node is down:
+    // flipping it under a live node would strand its in-flight clients on
+    // the wrong routing (doStart re-syncs on every start anyway).
+    const phase = useTailscale.getState().phase
+    if (phase !== "connected" && phase !== "connecting") {
+      await tailscaleNative()?.setDirectMode(config.directMode).catch(() => {})
+    }
   },
 
   refresh: async () => {

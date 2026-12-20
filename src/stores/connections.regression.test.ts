@@ -12,6 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(here, "connections.ts"), "utf8")
 const tsSrc = readFileSync(path.join(here, "tailscale.ts"), "utf8")
 const eventsSrc = readFileSync(path.join(here, "events.ts"), "utf8")
+const settingsSrc = readFileSync(path.join(here, "..", "..", "app", "settings", "tailscale.tsx"), "utf8")
 
 test("updateConnection releases the old target when the type or URL changes", () => {
   // A type change (tailscale -> local) must unregister the host:port even when
@@ -67,6 +68,29 @@ test("SSE failures over a tailscale connection trigger a throttled client rebuil
   assert.match(block, /now - lastForwardHealAt >= 30_000/)
   assert.match(block, /lastForwardHealAt = now/)
   assert.match(block, /void useConnections\.getState\(\)\.reconnectActiveTailscaleClient\(\)/)
+})
+
+test("saveConfig syncs the native routing switch immediately", () => {
+  const start = tsSrc.indexOf("saveConfig: async")
+  const block = tsSrc.slice(start, tsSrc.indexOf("refresh:", start))
+  assert.match(block, /setDirectMode\(config\.directMode\)/)
+})
+
+test("direct targets fail closed when the SOCKS listener is down", () => {
+  const start = tsSrc.indexOf("async function doEnsureDirectTarget")
+  const block = tsSrc.slice(start, tsSrc.indexOf("async function doUnregisterDirectTarget", start))
+  assert.match(block, /native\.ensureDirectProxy\(\)/)
+  assert.match(block, /if \(port === 0 \|\| !useTailscale\.getState\(\)\.directMode\)/)
+  assert.match(tsSrc, /socksPort: status\.socksPort \?\? 0/)
+})
+
+test("flipping the mode while connected asks to save and restart", () => {
+  const start = settingsSrc.indexOf("const handleToggle")
+  const block = settingsSrc.slice(start, settingsSrc.indexOf("const copyAddress", start))
+  assert.match(block, /directModeInput !== directMode/)
+  assert.match(block, /modeRestartTitle/)
+  assert.match(block, /await stop\(\)/)
+  assert.match(block, /if \(!\(await start\(\)\)\) await refresh\(\)/)
 })
 
 test("the active tailscale client is rebuilt when the node comes back", () => {

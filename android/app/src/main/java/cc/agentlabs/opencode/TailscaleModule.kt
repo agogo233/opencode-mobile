@@ -38,6 +38,13 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
     private val executor = Executors.newSingleThreadExecutor()
     private val forwarder: Forwarder = Mobiletsnet.newForwarder()
 
+    // Serializes the SOCKS-proxy check-bind-assign sequence: the keyless
+    // enrollment thread and the executor can both reach ensureSocks5Proxy,
+    // and the Go side keeps only the last-bound listener — without the lock
+    // the Kotlin port mirror could be left pointing at a replaced (dead)
+    // listener.
+    private val socksLock = Any()
+
     // Atomic: the enrollment thread and the executor can both reach the
     // watcher register/unregister paths, and destroy runs on its own thread;
     // compareAndSet keeps the flag and the actual callback registration in
@@ -91,7 +98,7 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
         startedAuthKey = null
         startedHostname = null
         startedEphemeral = false
-        TailscaleProxyState.socksPort = 0
+        synchronized(socksLock) { TailscaleProxyState.socksPort = 0 }
         if (!keepAllowlist) {
             TailscaleProxyState.directHosts.clear()
             runCatching { forwarder.clearSocksTargets() }
@@ -248,19 +255,21 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
     // mode the upcoming connections will use. Relay mode keeps no listener at
     // all, matching the pre-direct-connect behavior.
     private fun ensureSocks5Proxy() {
-        if (!TailscaleProxyState.directMode) {
-            if (TailscaleProxyState.socksPort != 0) {
-                forwarder.stopSocks5()
+        synchronized(socksLock) {
+            if (!TailscaleProxyState.directMode) {
+                if (TailscaleProxyState.socksPort != 0) {
+                    forwarder.stopSocks5()
+                    TailscaleProxyState.socksPort = 0
+                }
+                return
+            }
+            runCatching {
+                TailscaleProxyState.socksPort = forwarder.startSocks5(0).toInt()
+            }.onFailure {
+                // Never leave a stale port behind: the selector would route into
+                // a dead listener. Fail closed instead (socksPort stays 0).
                 TailscaleProxyState.socksPort = 0
             }
-            return
-        }
-        runCatching {
-            TailscaleProxyState.socksPort = forwarder.startSocks5(0).toInt()
-        }.onFailure {
-            // Never leave a stale port behind: the selector would route into
-            // a dead listener. Fail closed instead (socksPort stays 0).
-            TailscaleProxyState.socksPort = 0
         }
     }
 
@@ -296,6 +305,27 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    // Idempotent lazy (re)start of the direct-mode SOCKS listener, so a
+    // one-off start failure at node start self-heals on the next direct
+    // target registration instead of staying invisible until a restart.
+    // Resolves the live loopback port, or 0 when unavailable (direct mode
+    // off, node not connected, or the listener failed to bind).
+    @ReactMethod
+    fun ensureDirectProxy(promise: Promise) {
+        dispatch(promise) {
+            try {
+                if (TailscaleProxyState.directMode && forwarder.getPhase() == "connected" && forwarder.getSocksPort() == 0) {
+                    ensureSocks5Proxy()
+                }
+                // Resolve the Go-side authoritative port, and only while
+                // connected: a stale Kotlin mirror must never read as live.
+                promise.resolve(if (forwarder.getPhase() == "connected") forwarder.getSocksPort() else 0)
+            } catch (e: Exception) {
+                promise.reject("TS_SOCKS", e.message, e)
+            }
+        }
+    }
+
     private fun statusMap(): WritableNativeMap {
         // Use the primitive getters: gomobile struct-returning methods are not
         // usable from Kotlin here, and these map 1:1 onto the State fields.
@@ -304,7 +334,6 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
         map.putString("hostname", forwarder.getHostname())
         map.putString("error", forwarder.getLastError())
         map.putString("loginUrl", forwarder.getLoginURL())
-        map.putInt("forwardCount", forwarder.getForwardCount().toInt())
         map.putInt("socksPort", TailscaleProxyState.socksPort)
         val addresses = WritableNativeMap()
         addresses.putString("ipv4", forwarder.getTailscaleIPv4())

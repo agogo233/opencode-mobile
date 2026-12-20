@@ -11,7 +11,7 @@ import {
 import type { TailscalePhase, TailscaleStatus } from "./tailscale.ts"
 
 function statusOf(phase: TailscalePhase): TailscaleStatus {
-  return { phase, hostname: "test", error: "", forwardCount: 0, addresses: { ipv4: "100.64.0.1", ipv6: "" } }
+  return { phase, hostname: "test", error: "", socksPort: 0, addresses: { ipv4: "100.64.0.1", ipv6: "" } }
 }
 
 const noDelay = async () => {}
