@@ -118,3 +118,37 @@ test("the active tailscale client is rebuilt when the node comes back", () => {
   assert.match(src, /useTailscale\.subscribe\(\(ts, prev\) => \{/, "module-level node transition drives the rebuild")
   assert.match(src, /ts\.phase !== "connected" \|\| prev\.phase === "connected"/)
 })
+
+test("resolveApi can force a re-probe past the recorded answer", () => {
+  // A stale recorded api (server upgraded across the v1/v2 boundary) must be
+  // replaceable: the force flag bypasses the cached answer.
+  const start = src.indexOf("async function resolveApi")
+  const block = src.slice(start, src.indexOf("function fetchMetadataBehind", start))
+  assert.match(block, /force = false/)
+  assert.match(block, /if \(connection\.api && !force\) return \{ api: connection\.api, resolved: false \}/)
+})
+
+test("reprobeActiveClient re-detects the transport and republishes the client", () => {
+  const start = src.indexOf("reprobeActiveClient: async () => {")
+  assert.ok(start > 0, "the store must expose reprobeActiveClient")
+  const block = src.slice(start, src.indexOf("useTailscale.subscribe", start))
+  assert.match(block, /resolveApi\(current, auth, baseUrl, true\)/, "the re-probe must ignore the recorded api")
+  assert.match(block, /if \(!api\) return/, "an unclassifiable server keeps the current client")
+  assert.match(block, /set\(\{ client: built\.client, clientBase: built\.base, currentProject: null, serverHome: null \}\)/, "republishing the client reconnects SSE via the layout effect")
+  assert.match(block, /current\.api !== prevApi/, "only a CHANGED transport is persisted")
+})
+
+test("a credential edit re-detects the transport (401/HTML answers flip)", () => {
+  const start = src.indexOf("updateConnection: async (id, updates, password) => {")
+  assert.ok(start > 0, "anchor the updateConnection action")
+  const block = src.slice(start, src.indexOf("testConnection:", start))
+  assert.match(block, /authChanged/, "effective auth changes must be detected")
+  assert.match(block, /if \(authChanged\)\s*\{\s*merged\.api = undefined/, "a changed credential drops the recorded probe")
+})
+
+test("the SSE loop re-probes a stale transport after repeated failures", () => {
+  assert.match(eventsSrc, /lastReprobeAt = 0/, "module-level throttle, armed on liveness")
+  assert.match(eventsSrc, /reconnectAttempts >= 4/, "only a deep failure run triggers the heal")
+  assert.match(eventsSrc, /now - lastReprobeAt >= 60_000/, "throttled so an outage can't churn probes")
+  assert.match(eventsSrc, /void useConnections\.getState\(\)\.reprobeActiveClient\(\)/, "the heal republishes via the connections store")
+})

@@ -73,6 +73,12 @@ interface ConnectionsState {
   // reconnect and the foreground refresh only bring the NODE up; nothing else
   // repoints the client at the fresh loopback forward.
   reconnectActiveTailscaleClient: () => Promise<void>
+  // Re-probe the active connection's transport (v1/v2) ignoring the recorded
+  // answer, and republish the client when the server still classifies. A run
+  // of route-level failures (the SSE reconnect loop) triggers this when the
+  // recorded api has gone stale — e.g. the server was upgraded across the
+  // v1/v2 boundary and every request now hits the wrong route set.
+  reprobeActiveClient: () => Promise<void>
 }
 
 function generateId(): string {
@@ -124,8 +130,9 @@ async function resolveApi(
   connection: ServerConnection,
   auth?: { username: string; password: string },
   baseUrl?: string,
+  force = false,
 ): Promise<{ api?: ServerApi; resolved: boolean }> {
-  if (connection.api) return { api: connection.api, resolved: false }
+  if (connection.api && !force) return { api: connection.api, resolved: false }
   try {
     const identity = await probeServer({ baseUrl: baseUrl ?? connection.url, directory: connection.directory, auth })
     connection.api = identity.api
@@ -610,6 +617,13 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
 
   updateConnection: async (id, updates, password) => {
     const previous = get().connections.find((c) => c.id === id)
+    // A credential edit can flip the probe's 401/HTML answers (an auth-enabled
+    // v1 and a v2-with-auth differ by credential presence), so when the
+    // effective auth changes the recorded transport is re-detected.
+    const storedPassword = previous ? await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${id}`) : null
+    const authChanged =
+      String(updates.username ?? "") !== String(previous?.username ?? "") ||
+      (!!password && password !== (storedPassword ?? ""))
     const connections = get().connections.map((c) => {
       if (c.id !== id) return c
       const merged = { ...c, ...updates }
@@ -617,6 +631,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       // next client build re-detects the transport instead of reusing the
       // previous server's answer.
       if (updates.url !== undefined && updates.url !== c.url) {
+        merged.api = undefined
+        merged.serverVersion = undefined
+      }
+      if (authChanged) {
         merged.api = undefined
         merged.serverVersion = undefined
       }
@@ -796,6 +814,50 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         tailscaleConnecting: false,
         error: error instanceof TailscaleUnavailableError ? error.message : "errors.loadConnections",
       })
+    }
+  },
+
+  reprobeActiveClient: async () => {
+    // Self-heal for a stale recorded transport. A server upgraded across the
+    // v1/v2 boundary keeps the old answer recorded on the connection, so every
+    // request goes to the wrong route set. Re-probe ignoring that answer and
+    // republish the client when the server still classifies: the SSE
+    // reconnect loop re-reads the store's client on its next attempt, so it
+    // picks up the corrected transport there.
+    if (get().isLoading) return
+    const active = get().activeConnection
+    if (!active) return
+    try {
+      const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`)
+      const auth = buildAuth(active.username, password)
+      const baseUrl = await resolveBaseUrl(active)
+      const current = get().connections.find((c) => c.id === active.id)
+      if (!current || current.url !== active.url || current.directory !== active.directory) return
+      const prevApi = current.api
+      const { api, resolved } = await resolveApi(current, auth, baseUrl, true)
+      if (!api) return
+      if (get().activeConnection?.id !== active.id) return
+      const built = buildClient(baseUrl, current.directory, auth, api)
+      // Publish first (SSE starts off the client reference), metadata lands
+      // behind it, same split as the cold-start path (#189).
+      set({ client: built.client, clientBase: built.base, currentProject: null, serverHome: null })
+      void fetchMetadataBehind(built.client, () => get().client === built.client, (proj, home) =>
+        set({ currentProject: proj, serverHome: home }),
+      )
+      // The probe rewrote the live record; persist the corrected transport so
+      // the next launch doesn't reuse the stale answer.
+      if (resolved && current.api !== prevApi) {
+        const raw = await SecureStore.getItemAsync(CONNECTIONS_KEY)
+        const latest: ServerConnection[] = raw ? JSON.parse(raw) : get().connections
+        const idx = latest.findIndex((c) => c.id === current.id)
+        if (idx >= 0) {
+          latest[idx] = { ...latest[idx], api: current.api, serverVersion: current.serverVersion }
+          await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(latest))
+        }
+      }
+    } catch {
+      // Probe failed (server down, network blip): keep the current client; the
+      // reconnect backoff continues as usual.
     }
   },
 }))

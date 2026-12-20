@@ -8,6 +8,7 @@ import { sanitizeBody } from "../lib/notify-format"
 import { statusFromPart } from "../lib/status-labels"
 import { recordSuccessfulSession } from "../lib/store-review"
 import { isAuthError } from "../lib/api-error"
+import { errorText, isAbortedError } from "../lib/error-text"
 import { isSessionActuallyIdle, sessionLooksBusy } from "../lib/session-status-reconcile"
 import { planActivityInference } from "../lib/session-active"
 import i18n from "../lib/i18n/config"
@@ -124,6 +125,11 @@ let attemptStartedAt: number | null = null
 // client rebuilds so a prolonged outage (server down, not a dead forward)
 // can't churn them on the retry cadence.
 let lastForwardHealAt = 0
+// Last stale-transport re-probe request (see scheduleReconnect). A server
+// upgraded across the v1/v2 boundary leaves a wrong recorded `api` behind, so
+// every request hits the wrong route set and the stream never goes live.
+// Re-probing re-detects the transport and republishes the client.
+let lastReprobeAt = 0
 
 // Sessions that emitted session.error since they last went busy. SessionStatus
 // has no error variant — an errored session still ends with a busy -> idle
@@ -487,6 +493,22 @@ export const useEvents = create<EventsState>((set, get) => ({
           }
         }
 
+        // Stale-transport self-heal: a server that crossed the v1/v2 boundary
+        // since the last probe keeps a wrong recorded `api`, so every request
+        // lands on the wrong route set and the stream never proves live. After
+        // a deeper run of failures, re-detect the transport (throttled) and
+        // republish the client — the reconnect loop re-reads the store's
+        // client on its next attempt and picks up the corrected transport.
+        // During a genuine outage the probe fails and the current client is
+        // kept, so the cost stays bounded.
+        if (reconnectAttempts >= 4) {
+          const now = Date.now()
+          if (now - lastReprobeAt >= 60_000) {
+            lastReprobeAt = now
+            void useConnections.getState().reprobeActiveClient()
+          }
+        }
+
         if (disconnectedFor >= PROLONGED_DISCONNECT_MS) {
           notify({
             category: "connection",
@@ -526,6 +548,7 @@ export const useEvents = create<EventsState>((set, get) => ({
             set({ connected: true, transport: "live", reconnectAttempts: 0, lastDisconnectAt: null, lastDisconnectReason: null })
             // A live stream proves the forward works; re-arm the heal.
             lastForwardHealAt = 0
+            lastReprobeAt = 0
           }
 
           // The stream is genuinely live again (we're actually receiving
@@ -744,9 +767,23 @@ export const useEvents = create<EventsState>((set, get) => ({
             }
 
             case "session.error": {
-              const error = props.error as { message?: string } | undefined
+              const error = props.error as { message?: string; name?: string } | undefined
               const sessionID = props.sessionID as string
               if (!sessionID) break
+              // A user-initiated abort arrives on v1 as a session.error carrying
+              // MessageAbortedError — close it out as a cancel, not a failure:
+              // no error record, no banner, no "session error" notification.
+              // v2 maps interrupts to plain idle, so this branch is v1-only in
+              // effect.
+              if (isAbortedError(props.error)) {
+                abortedSessions.add(sessionID)
+                useSessions.setState((state) => ({
+                  sending: { ...state.sending, [sessionID]: false },
+                }))
+                if (useSessions.getState().currentSession?.id === sessionID) scheduleRefreshMessages()
+                break
+              }
+              const message = errorText(error)
               // Mark so the eventual busy -> idle transition is not counted
               // as a success for the store review prompt
               erroredSessions.add(sessionID)
@@ -754,14 +791,14 @@ export const useEvents = create<EventsState>((set, get) => ({
               // row can show Failed with the server message. Notification and
               // viewed-session banner behaviour below are unchanged.
               set((state) => ({
-                sessionErrors: { ...state.sessionErrors, [sessionID]: error?.message || "Session error occurred" },
+                sessionErrors: { ...state.sessionErrors, [sessionID]: message || "Session error occurred" },
               }))
               // Clear sending state unconditionally — SSE is truth
               useSessions.setState((state) => ({
                 sending: { ...state.sending, [sessionID]: false },
                 // Surface error only if user is viewing this session
                 ...(state.currentSession?.id === sessionID
-                  ? { error: error?.message || "errors.sessionErrorOccurred" }
+                  ? { error: message || "errors.sessionErrorOccurred" }
                   : {}),
               }))
               if (useSessions.getState().currentSession?.id === sessionID) {
@@ -770,7 +807,7 @@ export const useEvents = create<EventsState>((set, get) => ({
               notify({
                 category: "errors",
                 title: i18n.t("notifications.messages.sessionError"),
-                body: sanitizeBody(error?.message, i18n.t("notifications.messages.sessionErrorFallback")),
+                body: sanitizeBody(message, i18n.t("notifications.messages.sessionErrorFallback")),
                 sessionId: sessionID,
               })
               break
@@ -969,6 +1006,7 @@ export const useEvents = create<EventsState>((set, get) => ({
     lastByteAt = null
     attemptStartedAt = null
     lastForwardHealAt = 0
+    lastReprobeAt = 0
     erroredSessions.clear()
     abortedSessions.clear()
     // `sending` lives in the sessions store but is equally SSE-sourced: with

@@ -11,6 +11,13 @@
 // either server answers 200 with the web SPA's HTML, which is exactly how a v1 server
 // used to pass v2's health check and then fail on every later request.
 //
+// An auth-enabled v1 server also 401s /api/info (its auth middleware guards
+// unknown routes before the SPA fall-through), so that 401 alone looks like
+// a v2-with-auth answer. The tie-breaker is v1's health route, probed right
+// after: on a v2 it SPA-falls-through to 200 HTML (verified on the live
+// auth-enabled v2.0.16 above), while on a v1 it is a real route — JSON when
+// unauthenticated routes are open, or the same 401 when auth is on.
+//
 // Kept free of transport imports so it runs under plain `node --test` (same
 // pattern as api-error.ts / diagnostics-classify.ts).
 export type ServerApi = "v1" | "v2"
@@ -56,16 +63,21 @@ export async function detectServerApi(probe: ProbeRequest): Promise<ServerIdenti
   if (isJson(info.contentType) && info.status < 300) {
     return { api: "v2", version: versionFrom(info.body) }
   }
-  if (wantsAuth(info.status)) {
-    return { api: "v2" }
-  }
 
   const health = await probe("/global/health")
-  if (isJson(health.contentType) && health.status < 300) {
-    return { api: "v1", version: versionFrom(health.body) }
+  // A v1 health route: JSON when the server answers it open, or the same
+  // 401/403 as /api/info when auth is on. A v2 never answers this path as
+  // JSON or 401 — it SPA-falls-through to HTML — so either JSON or a
+  // 401/403 here is proof of a v1, even one sitting behind the ambiguous
+  // /api/info 401.
+  if ((isJson(health.contentType) && health.status < 300) || wantsAuth(health.status)) {
+    const version = versionFrom(health.body)
+    return { api: "v1", ...(version ? { version } : {}) }
   }
-  if (wantsAuth(health.status)) {
-    return { api: "v1" }
+  // /api/info wanted credentials and /global/health is SPA HTML: that is the
+  // v2-with-auth shape.
+  if (wantsAuth(info.status)) {
+    return { api: "v2" }
   }
 
   throw new Error(

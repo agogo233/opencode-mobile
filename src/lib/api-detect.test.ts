@@ -31,13 +31,29 @@ test("detectServerApi reads a v2 server from its JSON /api/info", async () => {
 
 test("detectServerApi still classifies v2 when /api/info only answers 401", async () => {
   // Recorded unauthenticated against v2.0.16: the route exists and demands a password,
-  // while every v1 route on the same host falls through to the SPA.
+  // while every v1 route on the same host falls through to the SPA. The 401
+  // alone is ambiguous (an auth-enabled v1 also 401s unknown routes), so the
+  // health probe breaks the tie: on a v2 it SPA-falls-through to HTML.
   const identity = await detectServerApi(
     probe({
       "/api/info": { status: 401, contentType: "", body: "" },
+      "/global/health": { status: 200, contentType: "text/html", body: SPA_HTML },
     }),
   )
   assert.deepEqual(identity, { api: "v2" })
+})
+
+test("detectServerApi classifies an auth-enabled v1 (both routes 401) as v1", async () => {
+  // An auth-enabled v1 guards unknown routes with its auth middleware, so
+  // /api/info 401s exactly like a v2-with-auth. The tie-breaker is
+  // /global/health — a real v1 route that 401s under the same middleware.
+  const identity = await detectServerApi(
+    probe({
+      "/api/info": { status: 401, contentType: "", body: "" },
+      "/global/health": { status: 401, contentType: "", body: "" },
+    }),
+  )
+  assert.deepEqual(identity, { api: "v1" })
 })
 
 test("detectServerApi falls back to /global/health for a v1 server", async () => {
