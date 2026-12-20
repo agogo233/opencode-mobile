@@ -59,8 +59,12 @@ export function SessionInfo({
 }: Props) {
   const { t } = useTranslation()
   // Match TUI: last assistant message tokens (latest step = context
-  // window), cumulative cost (server session total when sent, #343)
+  // window), cumulative cost (server session total when sent, #343).
+  // Gate on `visible` INSIDE the memo (not by hoisting the early return)
+  // so hooks stay unconditional: a hidden info panel must not run the
+  // O(n) token/cost scan on every commit.
   const stats = useMemo(() => {
+    if (!visible) return null
     const cost = sessionCost(messages, session?.cost)
     let last: Message | null = null
 
@@ -88,9 +92,9 @@ export function SessionInfo({
     const percent = context > 0 ? Math.round((total / context) * 100) : 0
 
     return { cost, input, output, reasoning, cacheRead, cacheWrite, total, percent, context }
-  }, [messages, providers, session?.cost])
+  }, [visible, messages, providers, session?.cost])
 
-  if (!visible) return null
+  if (!visible || !stats) return null
 
   const hasTokens = stats.total > 0
   const hasCost = stats.cost > 0

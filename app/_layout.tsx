@@ -44,8 +44,16 @@ function RootLayout() {
   const isDark = colorScheme === "dark"
   const { t } = useTranslation()
 
-  const { initialize: initAuth, isLoading: authLoading } = useAuth()
-  const { loadConnections, isLoading: connectionsLoading, client } = useConnections()
+  const initAuth = useAuth((s) => s.initialize)
+  const authLoading = useAuth((s) => s.isLoading)
+  // Selector-narrowed (#perf): a whole-store subscription here re-rendered the
+  // ENTIRE navigation tree on every connections/auth write (SSE reconnect
+  // client rebuilds, tailscaleConnecting flips, refreshProject) — including
+  // screens mid-transition. Field selectors keep this component rendering
+  // only when a gate value actually changes.
+  const loadConnections = useConnections((s) => s.loadConnections)
+  const connectionsLoading = useConnections((s) => s.isLoading)
+  const client = useConnections((s) => s.client)
   const sseStarted = useRef(false)
   const notifPermissionRequested = useRef(false)
 

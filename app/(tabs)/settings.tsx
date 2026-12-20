@@ -123,12 +123,16 @@ export default function SettingsScreen() {
     [setNotification, t],
   )
 
-  // Lazy-check OS permission for status display
-  if (osGranted === null) {
+  // Lazy-check OS permission for status display. This is a side effect, so it
+  // must live in an effect (not the render body): a render-phase fire-and-
+  // forget promise is a React-rule violation that also re-runs on every
+  // render while osGranted is still null.
+  useEffect(() => {
+    if (osGranted !== null) return
     notificationsGranted()
       .then(setOsGranted)
       .catch(() => setOsGranted(false))
-  }
+  }, [osGranted])
 
   const localeLabels: Record<LocalePreference, string> = {
     system: t("settings.language.system"),

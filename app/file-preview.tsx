@@ -11,6 +11,7 @@ import {
 import { Ionicons } from "@expo/vector-icons"
 import { useLocalSearchParams, Stack } from "expo-router"
 import { useTranslation } from "react-i18next"
+import { useShallow } from "zustand/react/shallow"
 import { useConnections } from "../src/stores/connections"
 import { CodeBlock } from "../src/components/markdown"
 import { nameOf, parentOf, stripTrailingSlash } from "../src/lib/path-utils"
@@ -24,7 +25,9 @@ export default function FilePreview() {
   const { path: filePath, dir } = useLocalSearchParams<{ path?: string; dir?: string }>()
   const { t } = useTranslation()
   const isDark = useColorScheme() === "dark"
-  const { client, clientForDirectory } = useConnections()
+  const { client, clientForDirectory } = useConnections(
+    useShallow((s) => ({ client: s.client, clientForDirectory: s.clientForDirectory })),
+  )
 
   const [content, setContent] = useState<string | null>(null)
   const [meta, setMeta] = useState<{ type: string; mimeType?: string; encoding?: string } | null>(null)

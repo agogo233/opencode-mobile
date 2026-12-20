@@ -231,9 +231,9 @@ export default function SessionScreen() {
   const isLoading = useSessions((s) => s.isLoading)
   const loadingMore = useSessions((s) => s.loadingMore)
   const hasMore = useSessions((s) => s.hasMore)
-  const droppedParts = useSessions((s) => s.droppedParts)
+  const droppedParts = useSessions(useShallow((s) => s.droppedParts))
   const historyLimited = useSessions((s) => s.historyLimited)
-  const couldntLoad = useSessions((s) => s.couldntLoad)
+  const couldntLoad = useSessions(useShallow((s) => s.couldntLoad))
   const error = useSessions((s) => s.error)
   const selectSession = useSessions((s) => s.selectSession)
   const sendMessage = useSessions((s) => s.sendMessage)
@@ -319,25 +319,31 @@ export default function SessionScreen() {
     if (!sessionID || !sessionClient || sessionStatus) return
     if (!compactionIDs.length) return
     let cancelled = false
-    sessionClient.session
-      .messages(sessionID, { limit: Math.max(1, pageSize()) })
-      .then((response) => {
-        if (cancelled || !isSessionActuallyIdle((response || []).map((m) => m.info))) return
-        useEvents.setState((state) =>
-          state.sessionStatus[sessionID]
-            ? state
-            : {
-                ...state,
-                sessionStatus: { ...state.sessionStatus, [sessionID]: { type: "idle" } },
-                // Same teardown as the SSE idle handler: drop any stale
-                // status text so the indicator does not linger.
-                statusText: { ...state.statusText, [sessionID]: "" },
-              },
-        )
-      })
-      .catch(() => {})
+    // Defer the probe out of the push transition window (#perf): it is a
+    // full messages fetch whose parse overlaps first paint on session open.
+    const timer = setTimeout(() => {
+      if (cancelled) return
+      sessionClient.session
+        .messages(sessionID, { limit: Math.max(1, pageSize()) })
+        .then((response) => {
+          if (cancelled || !isSessionActuallyIdle((response || []).map((m) => m.info))) return
+          useEvents.setState((state) =>
+            state.sessionStatus[sessionID]
+              ? state
+              : {
+                  ...state,
+                  sessionStatus: { ...state.sessionStatus, [sessionID]: { type: "idle" } },
+                  // Same teardown as the SSE idle handler: drop any stale
+                  // status text so the indicator does not linger.
+                  statusText: { ...state.statusText, [sessionID]: "" },
+                },
+          )
+        })
+        .catch(() => {})
+    }, 350)
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
   }, [sessionID, sessionClient, sessionStatus, compactionIDs])
 

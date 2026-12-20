@@ -11,6 +11,7 @@ import {
 import { Ionicons } from "@expo/vector-icons"
 import { router, useLocalSearchParams, Stack } from "expo-router"
 import { useTranslation } from "react-i18next"
+import { useShallow } from "zustand/react/shallow"
 import { useConnections } from "../src/stores/connections"
 import { parentOf, nameOf } from "../src/lib/path-utils"
 import type { FileEntry, GitFileStatus } from "../src/lib/sdk"
@@ -34,7 +35,15 @@ export default function FileBrowser() {
   const { dir, fallback } = useLocalSearchParams<{ dir?: string; fallback?: string }>()
   const { t } = useTranslation()
   const isDark = useColorScheme() === "dark"
-  const { client, clientForDirectory, activeConnection, currentProject, serverHome } = useConnections()
+  const { client, clientForDirectory, activeConnection, currentProject, serverHome } = useConnections(
+    useShallow((s) => ({
+      client: s.client,
+      clientForDirectory: s.clientForDirectory,
+      activeConnection: s.activeConnection,
+      currentProject: s.currentProject,
+      serverHome: s.serverHome,
+    })),
+  )
 
   // dir = the directory currently being listed. First screen of a fresh
   // browse chain has no `dir` — it falls back through the chain below to

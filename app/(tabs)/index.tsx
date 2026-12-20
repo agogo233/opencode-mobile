@@ -236,7 +236,19 @@ export default function SessionsScreen() {
     switchDirectory,
     addRecentDirectory,
     recentDirectories,
-  } = useConnections()
+  } = useConnections(
+    useShallow((s) => ({
+      activeConnection: s.activeConnection,
+      client: s.client,
+      currentProject: s.currentProject,
+      serverHome: s.serverHome,
+      refreshProject: s.refreshProject,
+      clientForDirectory: s.clientForDirectory,
+      switchDirectory: s.switchDirectory,
+      addRecentDirectory: s.addRecentDirectory,
+      recentDirectories: s.recentDirectories,
+    })),
+  )
   const authError = useEvents((s) => s.authError)
   const transport = useEvents((s) => s.transport)
   const reconnect = useEvents((s) => s.connect)
@@ -330,12 +342,25 @@ export default function SessionsScreen() {
     [switchDirectory, loadSessions, refreshProject, loadCatalog],
   )
 
+  // First focus (cold start) refreshes immediately. Later focuses are pop-back
+  // / tab returns: their loadSessions + refreshProject store writes land inside
+  // the pop transition window, so defer just past it. Cancelled on blur so a
+  // quick switch away skips the refresh (the next focus re-runs it).
+  const firstListFocusRef = useRef(true)
   useFocusEffect(
     useCallback(() => {
-      if (client) {
+      if (!client) return
+      if (firstListFocusRef.current) {
+        firstListFocusRef.current = false
         loadSessions()
         refreshProject()
+        return
       }
+      const timer = setTimeout(() => {
+        loadSessions()
+        refreshProject()
+      }, 350)
+      return () => clearTimeout(timer)
     }, [client, loadSessions, refreshProject]),
   )
 
