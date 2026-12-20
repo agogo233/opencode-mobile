@@ -530,12 +530,72 @@ function TailText({ text, theme, partID }: { text: string; theme: typeof lightTh
   )
 }
 
+// Re-parse throttle for streamed markdown (#262-era, restored after the
+// #331 merge dropped the local streaming throttle).
+//
+// During streaming the bubble's text grows a token at a time, and
+// useMarkdown re-lexes/re-parses the WHOLE message on every value change
+// — O(n) per token, O(n^2) over a long reply, the per-frame jank while
+// the agent types. This hook coalesces those value changes so the parse
+// runs at most once per window instead of once per token.
+//
+// It throttles DISPLAY ONLY: the store always holds the authoritative
+// latest parts (nothing here touches data), and the trailing update
+// guarantees the final value lands once the stream stops, so no content
+// is ever lost. A static message whose value never changes does a single
+// leading update to the same value and schedules nothing — zero overhead
+// for already-complete messages.
+const STREAM_PARSE_INTERVAL_MS = 50
+
+function useThrottledValue(value: string, delayMs: number): string {
+  const [state, setState] = useState(value)
+  const valueRef = useRef(value)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastRef = useRef(0)
+  valueRef.current = value
+
+  useEffect(() => {
+    const now = Date.now()
+    const elapsed = now - lastRef.current
+    if (elapsed >= delayMs) {
+      // Leading update — render immediately if we're outside the window.
+      lastRef.current = now
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      setState(valueRef.current)
+    } else if (timerRef.current == null) {
+      // Inside the window — schedule one trailing update to the latest value.
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        lastRef.current = Date.now()
+        setState(valueRef.current)
+      }, delayMs - elapsed)
+    }
+  }, [value, delayMs])
+
+  // Clear any pending trailing update on unmount.
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    },
+    [],
+  )
+
+  return state
+}
+
 export function Markdown({ children, truncated, partID, onLoadFull, live, couldntLoad }: Props) {
   const { t } = useTranslation()
   const isDark = useColorScheme() === "dark"
   const theme = isDark ? darkTheme : lightTheme
 
-  const text = children ?? ""
+  // Coalesce streamed re-parses (see useThrottledValue): feeding the
+  // throttled text to the chunker means the expensive re-parse runs at
+  // most once per window during streaming; the trailing update lands the
+  // final value once the stream settles.
+  const text = useThrottledValue(children ?? "", STREAM_PARSE_INTERVAL_MS)
   const headChars = truncated && !truncated.stub ? truncated.headChars : undefined
   const head = headChars !== undefined ? text.slice(0, Math.min(headChars, text.length)) : text
   const tail = headChars !== undefined && headChars < text.length ? text.slice(headChars) : ""

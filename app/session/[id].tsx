@@ -223,7 +223,11 @@ export default function SessionScreen() {
   // re-renders only when its own field changes.
   const currentSession = useSessions((s) => s.currentSession)
   const messages = useSessions((s) => s.messages)
-  const parts = useSessions((s) => s.parts)
+  // Deliberately NOT subscribed here: a per-token s.parts subscription
+  // re-renders this whole screen on every streamed token. Each
+  // MessageBubble owns its row's parts (useBubbleParts in MessageBubble),
+  // so a token re-renders only that bubble; rows carry a parts snapshot
+  // read via getState() below, used for height estimates only.
   const isLoading = useSessions((s) => s.isLoading)
   const loadingMore = useSessions((s) => s.loadingMore)
   const hasMore = useSessions((s) => s.hasMore)
@@ -628,16 +632,18 @@ export default function SessionScreen() {
   const revertMessageID = currentSession?.revert?.messageID
 
   // Inverted FlatList: data is reversed (newest first) so newest renders
-  // at bottom. Wrappers are reused per message id while the message and
-  // its parts are unchanged (#262): without this every streamed token
-  // minted fresh row objects for the whole transcript, defeating cell
-  // bail-outs and feeding VirtualizedList's window-update cascade.
+  // at bottom. Wrappers are reused per message id while the message is
+  // unchanged (#262): without this every streamed token minted fresh row
+  // objects for the whole transcript, defeating cell bail-outs and
+  // feeding VirtualizedList's window-update cascade. The parts snapshot
+  // is read through getState() on rebuild so streamed tokens (parts-only
+  // store updates) leave messageData — and this screen — untouched.
   const messageData = useMemo(
     () =>
-      buildMessageRows(messages || [], parts, rowCache, (msg) =>
+      buildMessageRows(messages || [], useSessions.getState().parts, rowCache, (msg) =>
         !revertMessageID || msg.id.startsWith("temp-") || msg.id < revertMessageID,
       ),
-    [messages, parts, revertMessageID, rowCache],
+    [messages, revertMessageID, rowCache],
   )
 
   // Stable metrics source for VirtualizedList (#262): prefix-sum offsets
@@ -1542,7 +1548,6 @@ export default function SessionScreen() {
     ({ item }: { item: Row }) => (
       <MessageBubble
         message={item.message}
-        parts={item.parts}
         isDark={isDark}
         showTimestamp={showMessageTimestamps}
         timestampLocale={timestampLocale}
@@ -2313,7 +2318,8 @@ export default function SessionScreen() {
           >
             <View style={[s.agentDot, { backgroundColor: agentColor }]} />
             <Text style={[s.agentLabel, isDark && s.textWhite]} numberOfLines={1}>
-              {boundForDisplay(agent || t("chat.agentPicker.default"), 200)}            </Text>
+              {boundForDisplay(agent || t("chat.agentPicker.default"), 200)}
+            </Text>
             <Ionicons name="swap-horizontal-outline" size={12} color={isDark ? "#888888" : "#666666"} />
           </TouchableOpacity>
 
@@ -2568,10 +2574,13 @@ const s = StyleSheet.create({
   textWhite: { color: "#ffffff" },
 
   // Toolbar
+  // Toolbar: four chips share one row, so labels stay shrinkable and
+  // width-capped — a long model id must squeeze itself, not push the
+  // other chips off the edge.
   toolbar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderTopWidth: 1,
@@ -2585,24 +2594,24 @@ const s = StyleSheet.create({
     gap: 5,
     borderWidth: 1,
     borderRadius: 12,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     flexShrink: 1,
   },
   agentDot: { width: 8, height: 8, borderRadius: 4 },
-  agentLabel: { fontSize: 12, fontWeight: "600", color: "#0a0a0a" },
+  agentLabel: { fontSize: 12, fontWeight: "600", color: "#0a0a0a", maxWidth: 80, flexShrink: 1 },
   modelChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     backgroundColor: "#f5f5f5",
     borderRadius: 12,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     flexShrink: 1,
   },
   modelChipDark: { backgroundColor: "#1a1a1a" },
-  modelLabel: { fontSize: 12, color: "#666666", maxWidth: 160 },
+  modelLabel: { fontSize: 12, color: "#666666", maxWidth: 96, flexShrink: 1 },
 
   // Variant (reasoning effort) chip
   variantChip: {
@@ -2611,12 +2620,13 @@ const s = StyleSheet.create({
     gap: 4,
     backgroundColor: "#f5f5f5",
     borderRadius: 12,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 4,
+    flexShrink: 1,
   },
   variantChipDark: { backgroundColor: "#1a1a1a" },
   variantChipActive: { backgroundColor: "#f5f3ff" },
-  variantLabel: { fontSize: 12, color: "#666666" },
+  variantLabel: { fontSize: 12, color: "#666666", maxWidth: 72, flexShrink: 1 },
   variantLabelActive: { color: "#8b5cf6" },
 
   // Command chip
@@ -2626,12 +2636,12 @@ const s = StyleSheet.create({
     gap: 4,
     backgroundColor: "#f5f5f5",
     borderRadius: 12,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     flexShrink: 0,
   },
   commandChipDark: { backgroundColor: "#1a1a1a" },
-  commandLabel: { fontSize: 12, color: "#666666" },
+  commandLabel: { fontSize: 12, color: "#666666", maxWidth: 64, flexShrink: 1 },
 
   // Input
   inputContainer: {
