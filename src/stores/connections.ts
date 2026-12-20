@@ -528,6 +528,11 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
   },
 
   testConnection: async (connection, password) => {
+    // Relay probes retarget the node's only loopback forward to the probed
+    // URL, killing the active client's port; snapshot it to detect the
+    // move and rebuild below.
+    const { forwardTarget: before, forwardPort: beforePort } = useTailscale.getState()
+    let result: Awaited<ReturnType<ConnectionsState["testConnection"]>>
     try {
       const auth = buildAuth(connection.username, password)
       // Tailscale-type connections probe the loopback forward (auto-starting
@@ -545,7 +550,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       })
 
       await client.global.health(CONNECTION_TEST_TIMEOUT_MS)
-      return { ok: true, api: identity.api, serverVersion: identity.version, probeUrl: baseUrl }
+      result = { ok: true, api: identity.api, serverVersion: identity.version, probeUrl: baseUrl }
     } catch (error) {
       // A failed direct-connect probe left this target registered in the
       // allowlist (resolveBaseUrl registers it as a side effect). Release it
@@ -565,8 +570,23 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         }
       }
       const message = error instanceof Error ? error.message : String(error)
-      return { ok: false, error: message }
+      result = { ok: false, error: message }
     }
+    // Relay self-heal: the probe's forward replaced the active tailscale
+    // connection's, so its client now points at a dead loopback port and
+    // its SSE retries it forever (the node phase never edges, so the
+    // connected-edge rebuild never fires). Rebuild the active client
+    // against a fresh forward when the probe moved it.
+    const ts = useTailscale.getState()
+    const active = get().activeConnection
+    if (!ts.directMode && active?.type === "tailscale" && (ts.forwardTarget !== before || ts.forwardPort !== beforePort)) {
+      // Fire-and-forget: the heal can wait on the node (up to ~60s on a
+      // cold connect); the probe result must not block on it. The save
+      // path rebuilds the client anyway; this covers the "just testing"
+      // case where no save follows.
+      void get().reconnectActiveTailscaleClient()
+    }
+    return result
   },
 
   updateConnection: async (id, updates, password) => {

@@ -11,6 +11,7 @@ import path from "node:path"
 const here = path.dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(path.join(here, "connections.ts"), "utf8")
 const tsSrc = readFileSync(path.join(here, "tailscale.ts"), "utf8")
+const eventsSrc = readFileSync(path.join(here, "events.ts"), "utf8")
 
 test("updateConnection releases the old target when the type or URL changes", () => {
   // A type change (tailscale -> local) must unregister the host:port even when
@@ -41,6 +42,31 @@ test("direct unregister goes through the serialized tailscale op chain", () => {
   assert.equal((src.match(/\.unregisterDirectTarget\(/g) ?? []).length, 3, "all three release sites route through the store action")
   assert.match(tsSrc, /unregisterDirectTarget: \(target\) => enqueue\(\(\) => doUnregisterDirectTarget\(target\)\)/)
   assert.match(tsSrc, /native\.unregisterDirectHost\(target\)/, "the action forwards its target to the native unregister")
+})
+
+test("a relay probe that retargets the forward rebuilds the active client", () => {
+  // The probe's resolveBaseUrl retargets the node's only loopback forward,
+  // killing the active client's port; the test must snapshot the forward
+  // before probing and rebuild the active tailscale client when it moved.
+  const start = src.indexOf("testConnection: async")
+  const fn = src.slice(start, src.indexOf("updateConnection:", start))
+  const snap = fn.indexOf("forwardTarget: before")
+  assert.ok(snap >= 0 && snap < fn.indexOf("resolveBaseUrl(connection)"), "snapshot precedes the probe")
+  assert.match(fn, /ts\.forwardTarget !== before \|\| ts\.forwardPort !== beforePort/)
+  assert.match(fn, /!ts\.directMode && active\?\.(type === "tailscale")/)
+  assert.match(fn, /void get\(\)\.reconnectActiveTailscaleClient\(\)/, "heal is fire-and-forget, never blocks the probe result")
+})
+
+test("SSE failures over a tailscale connection trigger a throttled client rebuild", () => {
+  // Retries reuse the client object, so a dead loopback port never
+  // recovers on its own: after repeated failures the events store must
+  // ask the connections store to rebuild (throttled per window).
+  const start = eventsSrc.indexOf("const scheduleReconnect")
+  const block = eventsSrc.slice(start, eventsSrc.indexOf("const baseDelay", start))
+  assert.match(block, /reconnectAttempts >= 2 && !useTailscale\.getState\(\)\.directMode/)
+  assert.match(block, /now - lastForwardHealAt >= 30_000/)
+  assert.match(block, /lastForwardHealAt = now/)
+  assert.match(block, /void useConnections\.getState\(\)\.reconnectActiveTailscaleClient\(\)/)
 })
 
 test("the active tailscale client is rebuilt when the node comes back", () => {

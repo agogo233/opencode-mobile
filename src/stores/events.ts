@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { useConnections } from "./connections"
+import { useTailscale } from "./tailscale"
 import { useSessions, abortedSessions, scheduleRefreshMessages, compactionIDsOf } from "./sessions"
 import { mergePaged } from "../lib/message-diff-merge"
 import { send as notify } from "../lib/notifications"
@@ -119,6 +120,10 @@ let lastByteAt: number | null = null
 // When the current attempt started dialling. Lets reconnectNow() rescue an
 // attempt parked in a hung dial beyond the dial bound (Finding 2).
 let attemptStartedAt: number | null = null
+// Last dead-forward self-heal request (see scheduleReconnect). Throttles
+// client rebuilds so a prolonged outage (server down, not a dead forward)
+// can't churn them on the retry cadence.
+let lastForwardHealAt = 0
 
 // Sessions that emitted session.error since they last went busy. SessionStatus
 // has no error variant — an errored session still ends with a busy -> idle
@@ -463,6 +468,25 @@ export const useEvents = create<EventsState>((set, get) => ({
         const disconnectedFor = Date.now() - lastDisconnectAt
         set({ connected: false, transport: "connecting", reconnectAttempts, lastDisconnectAt, lastDisconnectReason: disconnectReasonText(reason) })
 
+        // Dead-forward self-heal: retries reuse the client object, so a
+        // loopback port whose forward died (or was retargeted away by a
+        // probe) while the node stayed connected would be hammered forever
+        // with no rebuild trigger. After a couple of consecutive failures
+        // over a relay-mode tailscale connection, ask the connections store
+        // to rebuild the active client (throttled above); its rebuild
+        // re-resolves a fresh forward and the layout effect re-runs
+        // connect() on it. During a genuine server outage this repeats at
+        // most once per window; a live forward is reused by the rebuild, so
+        // the cost stays small.
+        if (reconnectAttempts >= 2 && !useTailscale.getState().directMode) {
+          const active = useConnections.getState().activeConnection
+          const now = Date.now()
+          if (active?.type === "tailscale" && now - lastForwardHealAt >= 30_000) {
+            lastForwardHealAt = now
+            void useConnections.getState().reconnectActiveTailscaleClient()
+          }
+        }
+
         if (disconnectedFor >= PROLONGED_DISCONNECT_MS) {
           notify({
             category: "connection",
@@ -500,6 +524,8 @@ export const useEvents = create<EventsState>((set, get) => ({
           if (!sawLiveness) {
             sawLiveness = true
             set({ connected: true, transport: "live", reconnectAttempts: 0, lastDisconnectAt: null, lastDisconnectReason: null })
+            // A live stream proves the forward works; re-arm the heal.
+            lastForwardHealAt = 0
           }
 
           // The stream is genuinely live again (we're actually receiving
@@ -942,6 +968,7 @@ export const useEvents = create<EventsState>((set, get) => ({
     attemptInFlight = false
     lastByteAt = null
     attemptStartedAt = null
+    lastForwardHealAt = 0
     erroredSessions.clear()
     abortedSessions.clear()
     // `sending` lives in the sessions store but is equally SSE-sourced: with
