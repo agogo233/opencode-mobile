@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { View, Text, TouchableOpacity, useColorScheme, Platform, type ImageStyle, type StyleProp, type ViewStyle, type TextStyle } from "react-native"
 import { useMarkdown, Renderer } from "react-native-marked"
 import { useTranslation } from "react-i18next"
@@ -390,7 +390,7 @@ interface Props {
 // one VirtualizedList inside another is a known React Native footgun where
 // the inner list's content can fail to lay out (issue #104), so the parsed
 // blocks render directly with the useMarkdown hook instead.
-function MarkdownChunk({
+const MarkdownChunk = memo(function MarkdownChunk({
   text,
   theme,
   isDark,
@@ -475,7 +475,7 @@ function MarkdownChunk({
       )}
     </>
   )
-}
+})
 
 // 32 Ki chunks (design cap is <=128 Ki): first-chunk parse+render is
 // the 30 MiB text leg's 30 s bound on emulator-class hardware.
