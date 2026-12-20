@@ -35,6 +35,7 @@ import {
   withGuardedFetch,
 } from "./guarded-fetch"
 import { parsePageBodyFast } from "./page-fast-path"
+import { normalizeErrorField } from "./error-text"
 import { capMessageInfo, capMessageWithParts, capPart, type PartTruncationInfo } from "./part-caps"
 import { enforcePageBudget, toCarrier } from "./message-merge"
 
@@ -352,6 +353,14 @@ function shapeV1Row(
     const info = partTruncFromIndex(trunc, ["parts", i], part)
     if (info) partTrunc.set(part.id, info)
   })
+  // Same pre-cap normalization as the SSE loop (see global.events): flatten
+  // v1 error fields before the cap layers get to strip them.
+  const info = row.info as unknown as Record<string, unknown>
+  if (info && info.error != null) info.error = normalizeErrorField(info.error)
+  ;(row.parts ?? []).forEach((part) => {
+    const state = (part as unknown as { state?: { error?: unknown } }).state
+    if (state && state.error != null) state.error = normalizeErrorField(state.error)
+  })
   const capped = capMessageWithParts(row.info as never, (row.parts ?? []) as never, {
     partTrunc,
     targetPartID: opts?.targetPartID,
@@ -521,11 +530,21 @@ export function createV1Client(config: ClientConfig) {
               const parsed = parseCappedString(data)
               const event = parsed.value as Event
               const props = (event.properties ?? {}) as Record<string, unknown>
+              // Flatten v1's nested error shapes ({ name, data: { message } }) to
+              // { message } BEFORE capping: the cap layers delete error fields
+              // that lack a .message, so capping first would drop the text.
+              if (event.type === "session.error" && props.error != null) {
+                props.error = normalizeErrorField(props.error)
+              }
               if (event.type === "message.updated" && props.info) {
-                props.info = capMessageInfo(props.info as never)
+                const info = props.info as Record<string, unknown>
+                if (info.error != null) info.error = normalizeErrorField(info.error)
+                props.info = capMessageInfo(info as never)
               }
               if (event.type === "message.part.updated" && props.part) {
                 const part = props.part as Part
+                const state = (part as unknown as { state?: { error?: unknown } }).state
+                if (state && state.error != null) state.error = normalizeErrorField(state.error)
                 props.part = capPart(part as never, {
                   trunc: partTruncFromIndex(parsed.truncations, ["properties", "part"], part),
                 })
@@ -672,7 +691,18 @@ export function createV1Client(config: ClientConfig) {
                     throw apiErrorFor(response.status, `API Error: ${response.status} - ${body}`)
                   }
                   const body = await readTextCapped(response)
-                  return body ? (JSON.parse(body) as Session[]) : []
+                  if (!body) return []
+                  let rows: unknown
+                  try {
+                    rows = JSON.parse(body)
+                  } catch {
+                    // Older v1 servers lack this route and answer the web
+                    // SPA's HTML with a 200 — treat that as "route absent"
+                    // (the 404 signal) so the loader falls back to legacy
+                    // /session instead of failing the whole list.
+                    return null
+                  }
+                  return Array.isArray(rows) ? (rows as Session[]) : null
                 },
               )
             },
