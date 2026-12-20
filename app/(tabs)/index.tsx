@@ -657,9 +657,14 @@ export default function SessionsScreen() {
           transitions retain its views — the same clipping-detach +
           transition-retention shape as the transcript, minus inversion.
           Sheet/connection lists keep the Android default (small,
-          short-lived, no transition churn). */}
+          short-lived, no transition churn). With clipping off every
+          windowed cell stays attached, so the mount batch is bounded:
+          windowSize 9 / maxToRenderPerBatch 8 cap the attached views
+          instead of the default 21 viewports. */}
       <FlatList data={rows} keyExtractor={rowKeyExtractor} renderItem={renderRow}
         removeClippedSubviews={false}
+        windowSize={9}
+        maxToRenderPerBatch={8}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={isDark ? "#ffffff" : "#0a0a0a"} />
         }
