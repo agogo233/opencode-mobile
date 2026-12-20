@@ -308,18 +308,20 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
     // Idempotent lazy (re)start of the direct-mode SOCKS listener, so a
     // one-off start failure at node start self-heals on the next direct
     // target registration instead of staying invisible until a restart.
-    // Resolves the live loopback port, or 0 when unavailable (direct mode
-    // off, node not connected, or the listener failed to bind).
+    // Resolves the live loopback port, or 0 when unavailable (node not
+    // connected or the listener failed to bind). Callers still check
+    // directMode themselves before routing.
     @ReactMethod
     fun ensureDirectProxy(promise: Promise) {
         dispatch(promise) {
             try {
-                if (TailscaleProxyState.directMode && forwarder.getPhase() == "connected" && forwarder.getSocksPort() == 0) {
+                if (TailscaleProxyState.directMode && forwarder.getPhase() == "connected" && forwarder.getSocksPort() == 0L) {
                     ensureSocks5Proxy()
                 }
                 // Resolve the Go-side authoritative port, and only while
                 // connected: a stale Kotlin mirror must never read as live.
-                promise.resolve(if (forwarder.getPhase() == "connected") forwarder.getSocksPort() else 0)
+                val port = if (forwarder.getPhase() == "connected") forwarder.getSocksPort().toInt() else 0
+                promise.resolve(port)
             } catch (e: Exception) {
                 promise.reject("TS_SOCKS", e.message, e)
             }
