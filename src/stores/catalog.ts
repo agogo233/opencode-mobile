@@ -62,6 +62,18 @@ let loadInflightKey = ""
 // so cached entries self-invalidate.
 const cachedAs = new Map<string, string>()
 
+// Per-fetch outcome: a catalog fetch that throws (network blip, server busy,
+// a transient 401) must NOT be cached as an empty catalog — the previous
+// behaviour recorded `cachedAs` after a swallowed failure, so one transient
+// miss left the commands/agents empty for the life of that connection.
+async function fetchCatalog<T>(fetch: () => Promise<T>): Promise<{ ok: boolean; value: T | null }> {
+  try {
+    return { ok: true, value: await fetch() }
+  } catch {
+    return { ok: false, value: null }
+  }
+}
+
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
   commands: [],
@@ -88,17 +100,22 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         : connState.client
       if (!client) return
 
-      const [agentResult, commandResult, providerResult] = await Promise.all([
-        client.agent.list().catch(() => [] as Agent[]),
-        client.command.list().catch(() => [] as Command[]),
-        client.provider.list().catch(() => null),
+      const [agentsR, commandsR, providersR] = await Promise.all([
+        fetchCatalog(() => client.agent.list()),
+        fetchCatalog(() => client.command.list()),
+        fetchCatalog(() => client.provider.list()),
       ])
 
-      const agents = Array.isArray(agentResult) ? agentResult : []
-      const commands = Array.isArray(commandResult) ? commandResult : []
+      // All-or-nothing: keep the previously loaded data (if any) and leave
+      // the cache slot unset so the next load() retries. A partial success
+      // would mix a stale agents list with a fresh providers one.
+      if (!agentsR.ok || !commandsR.ok || !providersR.ok) return
+
+      const agents = Array.isArray(agentsR.value) ? agentsR.value : []
+      const commands = Array.isArray(commandsR.value) ? commandsR.value : []
 
       // Parse provider response: { all: [...], default: {...}, connected: [...] }
-      const raw = providerResult
+      const raw = providersR.value
       const connected = new Set(Array.isArray(raw?.connected) ? raw.connected : [])
       const defaults = raw?.default || {}
       const providers: Provider[] = Array.isArray(raw?.all)
