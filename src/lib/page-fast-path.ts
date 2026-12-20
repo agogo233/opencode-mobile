@@ -13,9 +13,10 @@
 //  - the parser's structural-string exact-or-error trip (a >1 Ki key in a
 //    small body now passes through; per-part shaping still caps retained
 //    strings, so retention bounds are unchanged);
-//  - the per-row node/depth budgets (a 512 KiB body cannot grow a graph
+//  - the per-row node/depth budgets (a 2 MiB body cannot grow a graph
 //    large enough to threaten the 16 MiB read cap the reader already
-//    enforced).
+//    enforced, and the parse is a transient spike — enforcePageBudget
+//    trims retained bytes after parse on both paths).
 // Anything over the bound streams through parseCappedStream untouched.
 
 import { CappedParseError } from "./capped-json.ts"

@@ -271,9 +271,14 @@ export async function* cappedBodyChunks(
 // char-by-char capped tokenizer is 3-10x slower than native JSON.parse on
 // them. Bodies up to this bound are read whole and parsed natively, then
 // shaped through the SAME cap pipeline (shape + enforcePageBudget), so the
-// retained-char/byte bounds are unchanged. Over the bound the body streams
-// through the capped parser as before. Set to 0 to disable the fast path.
-export const FAST_PAGE_BODY_MAX = 512 * 1024
+// retained-char/byte bounds are unchanged — that pipeline trims AFTER parse
+// in both paths, so the bound only caps the transient parse spike, not the
+// retained result. Sessions carrying large tool outputs commonly exceed
+// 512 KiB per page (the bound that used to push them onto the 3-10x slower
+// parser); 2 MiB keeps those on the native path while adversarial bodies
+// still stream through the capped parser as before. Set to 0 to disable the
+// fast path.
+export const FAST_PAGE_BODY_MAX = 2 * 1024 * 1024
 export function fastPageBodyMax(): number {
   try {
     const raw = Number(process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX)

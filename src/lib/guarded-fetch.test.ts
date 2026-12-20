@@ -221,5 +221,5 @@ test("fastPageBodyMax honors the env override", () => {
   } finally {
     delete process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX
   }
-  assert.equal(fastPageBodyMax(), 512 * 1024)
+  assert.equal(fastPageBodyMax(), 2 * 1024 * 1024)
 })
