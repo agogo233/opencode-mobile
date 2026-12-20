@@ -93,6 +93,23 @@ test("flipping the mode while connected asks to save and restart", () => {
   assert.match(block, /if \(!\(await start\(\)\)\) await refresh\(\)/)
 })
 
+test("client builds flag tailscaleConnecting while the node starts", () => {
+  // addConnection and setActiveConnection can block on the embedded node's
+  // first connect; both must raise the flag before the build and clear it
+  // on every exit (success-path final set, both rethrow paths).
+  const addStart = src.indexOf("addConnection: async")
+  const addBlock = src.slice(addStart, src.indexOf("removeConnection:", addStart))
+  const addRaise = addBlock.indexOf("tailscaleConnecting: true")
+  assert.ok(addRaise >= 0 && addRaise < addBlock.indexOf("await resolveBaseUrl(newConnection)"), "addConnection raises before building")
+  assert.match(addBlock, /set\(\{ tailscaleConnecting: false \}\)/)
+  const setStart = src.indexOf("setActiveConnection: async")
+  const setBlock = src.slice(setStart, src.indexOf("testConnection:", setStart))
+  const setRaise = setBlock.indexOf("tailscaleConnecting: true")
+  assert.ok(setRaise >= 0 && setRaise < setBlock.indexOf("await resolveBaseUrl(active)"), "setActiveConnection raises before building")
+  // Build-rethrow, persist-rethrow and the success-path final set all clear.
+  assert.ok((setBlock.match(/tailscaleConnecting: false/g) ?? []).length >= 3, "all setActiveConnection exits clear the flag")
+})
+
 test("the active tailscale client is rebuilt when the node comes back", () => {
   // Guards keep the rebuild a no-op during cold start (loadConnections owns
   // that) and for non-tailscale actives; it only fires on the connected edge.

@@ -362,6 +362,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
 
     if (newConnection.active) {
       activeConnection = newConnection
+      // The build below can block on the embedded node's first connect
+      // (keyless approval takes a while); flag it so the UI shows progress
+      // instead of appearing hung. Reset on every exit path.
+      if (newConnection.type === "tailscale") set({ tailscaleConnecting: true })
       try {
         const auth = buildAuth(newConnection.username, password)
         const baseUrl = await resolveBaseUrl(newConnection)
@@ -386,7 +390,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         // The connection is already persisted at this point — keep it and let
         // the UI show the tunnel problem instead of failing the save (which
         // would invite a duplicate retry).
-        if (!(error instanceof TailscaleUnavailableError)) throw error
+        if (!(error instanceof TailscaleUnavailableError)) {
+          set({ tailscaleConnecting: false })
+          throw error
+        }
         client = null
         base = null
         project = null
@@ -479,6 +486,9 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     if (active) {
       const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`)
       const auth = buildAuth(active.username, password)
+      // Starting the node during this build can block for a while; flag it
+      // (the final set() below clears it on the success path).
+      if (active.type === "tailscale") set({ tailscaleConnecting: true })
       try {
         const baseUrl = await resolveBaseUrl(active)
         const { api } = await resolveApi(active, auth, baseUrl)
@@ -500,12 +510,21 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         // Selecting a tailscale connection while its tunnel is down: keep the
         // selection (banner/diagnostics will explain) instead of crashing the
         // tap handler with an unhandled rejection.
-        if (!(error instanceof TailscaleUnavailableError)) throw error
+        if (!(error instanceof TailscaleUnavailableError)) {
+          set({ tailscaleConnecting: false })
+          throw error
+        }
       }
 
       // Update last connected time
       active.lastConnected = Date.now()
-      await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
+      try {
+        await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
+      } catch (error) {
+        // The connecting flag was raised above; never leave it stuck.
+        set({ tailscaleConnecting: false })
+        throw error
+      }
     }
 
     if (active?.type !== "tailscale") void useTailscale.getState().releaseForward()
