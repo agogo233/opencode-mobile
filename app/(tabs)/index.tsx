@@ -17,6 +17,7 @@ import {
   Linking,
 } from "react-native"
 import { router, useFocusEffect } from "expo-router"
+import { useIsFocused } from "@react-navigation/native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import { useSessions } from "../../src/stores/sessions"
@@ -300,7 +301,7 @@ export default function SessionsScreen() {
   // active rows lead both the overall list (via first-seen group order) and
   // their own group. Skip headers entirely when everything lives in one
   // directory — a lone header adds noise, not clarity.
-  const rows = useMemo<ListRow[]>(() => {
+  const liveRows = useMemo<ListRow[]>(() => {
     const ordered = orderActiveFirst(sessions, activityOf)
     const groups = groupByDirectory(ordered)
     if (groups.length <= 1) {
@@ -322,6 +323,21 @@ export default function SessionsScreen() {
     }
     return out
   }, [sessions, collapsedDirs, activityOf])
+
+  // Frozen rows while unfocused (#357 recurrence, docs/transcript-list.md
+  // invariant 4): this list stays mounted under the pushed session
+  // screen, and the global store keeps churning (selectSession commit,
+  // SSE, a late loadSessions resolve reordering rows). Applying those
+  // updates here generated Fabric mount moves against views the push/pop
+  // transition still retained — the OPENCODE-MOBILE-7 producer. The
+  // snapshot applies fresh rows only while focused; the useFocusEffect
+  // refetch below already refreshes the store on focus, so nothing is
+  // lost by holding the snapshot while covered.
+  const isFocused = useIsFocused()
+  const [rows, setRows] = useState<ListRow[]>(liveRows)
+  useEffect(() => {
+    if (isFocused) setRows(liveRows)
+  }, [isFocused, liveRows])
 
   // Fetch server-known projects when the new session modal opens
   useEffect(() => {
@@ -685,7 +701,8 @@ export default function SessionsScreen() {
           short-lived, no transition churn). With clipping off every
           windowed cell stays attached, so the mount batch is bounded:
           windowSize 9 / maxToRenderPerBatch 8 cap the attached views
-          instead of the default 21 viewports. */}
+          instead of the default 21 viewports. Rows are frozen while
+          unfocused (above) per the upstream #357 closure. */}
       <FlatList data={rows} keyExtractor={rowKeyExtractor} renderItem={renderRow}
         removeClippedSubviews={false}
         windowSize={9}
@@ -704,7 +721,7 @@ export default function SessionsScreen() {
             </View>
           )
         }
-        contentContainerStyle={sessions.length === 0 ? styles.emptyContent : undefined}
+        contentContainerStyle={rows.length === 0 ? styles.emptyContent : undefined}
       />
 
       {/* FAB to create new session */}

@@ -175,8 +175,11 @@ export default function ConnectionsScreen() {
 
   return (
     <View style={[styles.container, isDark && styles.containerDark]}>
+      {/* removeClippedSubviews off (#357, docs/transcript-list.md):
+          every list explicit false — no clipping detach/reattach. */}
       <TailscaleBanner isDark={isDark} />
       <FlatList
+        removeClippedSubviews={false}
         data={connections}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (

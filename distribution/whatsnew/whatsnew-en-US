@@ -1,3 +1,5 @@
+v0.5.2 — LaTeX math formulas, stability fixes
 
-
-• Stability fixes: crashes when switching between long chats on Android (#357).
+• LaTeX math formulas in chat now render as formatted math, inline and display.
+• Fixed a crash that could happen when switching between sessions (#357).
+• Stability fixes for long chats and streaming performance.
