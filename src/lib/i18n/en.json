@@ -107,7 +107,6 @@
     },
     "tailscale": {
       "label": "Tailscale",
-      "subtitleIdle": "Not set up — connect via your tailnet",
       "subtitleConnecting": "Connecting…",
       "subtitleRunning": "Connected · {{ip}}",
       "subtitleError": "Error — open to fix",
@@ -146,8 +145,6 @@
         "starting": "Starting…",
         "stopping": "Stopping…",
         "cancel": "Cancel",
-        "notConfiguredTitle": "Tailscale is not set up",
-        "notConfigured": "Enter an auth key or control server URL first.",
         "loginPendingTitle": "Approval required",
         "loginPendingHint": "Open the link and approve this device in your control server's web UI (sign in or use an API key). Headscale 0.23+ required.",
         "loginOpen": "Open approval page",
@@ -173,7 +170,6 @@
         "resetMessage": "This removes the node's identity from this device, so the next start needs a new auth key or approval. The control server URL and node name are kept.",
         "help": "The first connect uses an auth key, or interactive approval in your control server's web UI (Headscale 0.23+). Both fields may be left empty to enroll on the official Tailscale network. The node identity is kept on this device, so later starts reconnect automatically. Traffic to the opencode server is end-to-end encrypted through your tailnet.",
         "errors": {
-          "configRequired": "Enter an auth key or a control server URL to start Tailscale.",
           "moduleUnavailable": "Tailscale is unavailable on this platform."
         }
       }
@@ -321,9 +317,7 @@
         "connectionFailedTitle": "Connection Failed",
         "unknownError": "Unknown error",
         "saveFailedTitle": "Couldn't Save Connection",
-        "saveFailedMessage": "The connection test succeeded, but saving it failed. Please try again.",
-        "tailscaleConfigTitle": "Tailscale is not set up",
-        "tailscaleConfigMessage": "Add your auth key in Settings → Tailscale first."
+        "saveFailedMessage": "The connection test succeeded, but saving it failed. Please try again."
       },
       "tailscaleStartupHint": "The first connection may take up to a minute while the embedded Tailscale node starts."
     },

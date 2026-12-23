@@ -78,7 +78,6 @@ export default function TailscaleSettingsScreen() {
   // Tailscale coordination server. The auth key is optional too: leave it
   // empty to approve the node interactively in the control server's web UI.
   // Both may be empty — that starts an official-Tailscale interactive login.
-  const configured = true
   const connected = phase === "connected"
   const dotColor = PHASE_COLORS[phase] ?? (isDark ? "#666666" : "#999999")
 
@@ -158,10 +157,6 @@ export default function TailscaleSettingsScreen() {
       // ("connecting") a restart would reset the approval window, so that
       // phase just stops below.
       if (connected && directModeInput !== directMode) {
-        if (!configured) {
-          Alert.alert(t("settings.tailscale.page.notConfiguredTitle"), t("settings.tailscale.page.notConfigured"))
-          return
-        }
         if (!(await gateControlUrl())) return
         const restart = await new Promise<boolean>((resolve) => {
           Alert.alert(t("settings.tailscale.page.modeRestartTitle"), t("settings.tailscale.page.modeRestartMessage"), [
@@ -186,10 +181,6 @@ export default function TailscaleSettingsScreen() {
       // Connecting covers a pending keyless enrollment: cancel it instead of
       // stacking another start, which would reset the approval window.
       await stop()
-      return
-    }
-    if (!configured) {
-      Alert.alert(t("settings.tailscale.page.notConfiguredTitle"), t("settings.tailscale.page.notConfigured"))
       return
     }
     if (!(await gateControlUrl())) return

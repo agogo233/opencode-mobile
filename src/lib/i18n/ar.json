@@ -107,7 +107,6 @@
     },
     "tailscale": {
       "label": "Tailscale",
-      "subtitleIdle": "غير مُعدّ — اتصل عبر شبكتك الخاصة على Tailscale",
       "subtitleConnecting": "جارٍ الاتصال…",
       "subtitleRunning": "متصل · {{ip}}",
       "subtitleError": "خطأ — افتح الإعدادات لإصلاحه",
@@ -146,8 +145,6 @@
         "starting": "جارٍ التشغيل…",
         "stopping": "جارٍ الإيقاف…",
         "cancel": "إلغاء",
-        "notConfiguredTitle": "لم يُعدّ Tailscale",
-        "notConfigured": "أدخل مفتاح المصادقة أو رابط خادم التحكم أولًا.",
         "loginPendingTitle": "الموافقة مطلوبة",
         "loginPendingHint": "افتح الرابط ووافق على هذا الجهاز من واجهة خادم التحكم على الويب (سجّل الدخول أو استخدم مفتاح API). يُطلب Headscale 0.23+.",
         "loginOpen": "فتح صفحة الموافقة",
@@ -173,7 +170,6 @@
         "resetMessage": "يؤدي هذا إلى إزالة هوية العقدة من هذا الجهاز، لذا يحتاج البدء التالي إلى مفتاح مصادقة أو موافقة جديدة. يُحتفظ برابط خادم التحكم واسم العقدة.",
         "help": "يستخدم الاتصال الأول مفتاح مصادقة أو موافقة تفاعلية من واجهة خادم التحكم على الويب (Headscale 0.23+). يمكن ترك الحقلين فارغين للتسجيل في شبكة Tailscale الرسمية. تُحفظ هوية العقدة على هذا الجهاز، لذا تعيد عمليات البدء التالية الاتصال تلقائيًا. يُشفَّر حركة البيانات إلى خادم opencode من طرف إلى طرف عبر شبكة Tailscale.",
         "errors": {
-          "configRequired": "أدخل مفتاح مصادقة أو رابط خادم تحكم لبدء Tailscale.",
           "moduleUnavailable": "Tailscale غير متاح على هذه المنصة."
         }
       }
@@ -321,9 +317,7 @@
         "connectionFailedTitle": "فشل الاتصال",
         "unknownError": "خطأ غير معروف",
         "saveFailedTitle": "تعذّر حفظ الاتصال",
-        "saveFailedMessage": "نجح اختبار الاتصال، لكن فشل حفظه. يُرجى المحاولة مرة أخرى.",
-        "tailscaleConfigTitle": "لم يُعدّ Tailscale",
-        "tailscaleConfigMessage": "أضف مفتاح المصادقة أولًا من الإعدادات ← Tailscale."
+        "saveFailedMessage": "نجح اختبار الاتصال، لكن فشل حفظه. يُرجى المحاولة مرة أخرى."
       },
       "tailscaleStartupHint": "قد يستغرق الاتصال الأول دقيقة واحدة أثناء بدء عقدة Tailscale المدمجة."
     },

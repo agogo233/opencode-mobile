@@ -53,8 +53,9 @@ test("ensureNodeConnected no longer requires a config to start the node", () => 
 
 test("settings page treats an empty config as startable", () => {
   // Both fields may be empty (official Tailscale interactive login), so the
-  // page must never render or act as "not configured".
-  assert.match(settingsSrc, /const configured = true/)
+  // page must never render or act as "not configured": no config gate may
+  // remain in the toggle path.
+  assert.doesNotMatch(settingsSrc, /if \(!configured\)/, "no empty-config gate in the settings page")
 })
 
 test("settings page validates the control URL shape before starting", () => {

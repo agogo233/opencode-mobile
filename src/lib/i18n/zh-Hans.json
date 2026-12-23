@@ -107,7 +107,6 @@
     },
     "tailscale": {
       "label": "Tailscale",
-      "subtitleIdle": "未配置 — 通过你的 tailnet 连接",
       "subtitleConnecting": "连接中…",
       "subtitleRunning": "已连接 · {{ip}}",
       "subtitleError": "出错 — 点按修复",
@@ -146,8 +145,6 @@
         "starting": "启动中…",
         "stopping": "停止中…",
         "cancel": "取消",
-        "notConfiguredTitle": "Tailscale 尚未配置",
-        "notConfigured": "请先填写 Auth Key 或控制服务器地址。",
         "loginPendingTitle": "等待授权",
         "loginPendingHint": "打开链接并在控制服务器网页上确认这台设备（登录或使用 API Key）。需要 Headscale 0.23+。",
         "loginOpen": "打开授权页",
@@ -173,7 +170,6 @@
         "resetMessage": "将从本机移除该节点的身份，下次启动需重新提供 Auth Key 或审批。控制服务器地址与节点名会保留。",
         "help": "首次连接可使用 Auth Key，也可在控制服务器网页上交互式确认（Headscale 0.23+）。两个字段均可留空，以接入官方 Tailscale 网络。节点身份会保存在本机，之后启动会自动重连。到 opencode 服务器的流量经由你的 tailnet 端到端加密。",
         "errors": {
-          "configRequired": "启动 Tailscale 需要先填写 Auth Key 或控制服务器地址。",
           "moduleUnavailable": "当前平台不支持 Tailscale。"
         }
       }
@@ -321,9 +317,7 @@
         "connectionFailedTitle": "连接失败",
         "unknownError": "未知错误",
         "saveFailedTitle": "无法保存连接",
-        "saveFailedMessage": "连接测试成功，但保存失败，请重试。",
-        "tailscaleConfigTitle": "Tailscale 尚未配置",
-        "tailscaleConfigMessage": "请先在 设置 → Tailscale 中填写 Auth Key。"
+        "saveFailedMessage": "连接测试成功，但保存失败，请重试。"
       },
       "tailscaleStartupHint": "首次连接需启动内嵌 Tailscale 节点，可能需要约一分钟。"
     },
