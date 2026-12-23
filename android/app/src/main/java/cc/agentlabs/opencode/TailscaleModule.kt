@@ -478,8 +478,10 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
             iface.put("name", name)
             // A real interface index matters to tailscale's netmon: it keys
             // link state by index, so a constant 0 for every interface makes
-            // address/link-change correlation unreliable.
-            iface.put("index", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) props.interfaceIndex else 0)
+            // address/link-change correlation unreliable. LinkProperties has no
+            // index, so look it up by name (best-effort; 0 when unavailable).
+            val ifIndex = runCatching { java.net.NetworkInterface.getByName(name)?.index ?: 0 }.getOrDefault(0)
+            iface.put("index", ifIndex)
             iface.put("mtu", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) props.mtu else 1500)
             // Only a network the OS considers internet-capable is usable for
             // tsnet traffic; a captive/isolated network must read as down.
