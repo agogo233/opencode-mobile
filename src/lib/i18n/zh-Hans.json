@@ -133,8 +133,11 @@
         "identityTitle": "身份",
         "controlUrl": "控制服务器地址",
         "controlUrlHint": "你的 Headscale（或 Tailscale）控制服务器，例如 https://headscale.example.com；留空则使用官方 Tailscale 网络。",
+        "invalidControlTitle": "控制服务器地址无效",
+        "invalidControlMessage": "控制服务器地址必须以 http:// 或 https:// 开头。留空则使用官方 Tailscale 网络。",
+        "invalidControlUrl": "控制服务器地址无效——必须以 http:// 或 https:// 开头。",
         "authKey": "Auth Key",
-        "authKeyHint": "可选项；留空则启动后在控制服务器网页上确认注册。保存在 Android Keystore 中",
+        "authKeyHint": "可选项；留空则启动后在控制服务器网页上确认注册——若控制服务器地址也留空，则接入官方 Tailscale 网络。保存在 Android Keystore 中",
         "hostnameLabel": "tailnet 中的节点名",
         "hostnameHint": "留空则自动生成",
         "start": "启动",
@@ -156,6 +159,7 @@
         "allowInsecureControl": "允许明文控制服务器（不安全）",
         "ephemeralLabel": "临时节点",
         "ephemeralHint": "离线后不久自动从 tailnet 注销本设备。推荐配合 Auth Key 使用；无密钥入网每次启动都需重新审批。",
+        "ephemeralNeedsKeyHint": "需要 Auth Key：无密钥时每次启动都需重新审批。",
         "connectionModeTitle": "连接方式",
         "modeRelay": "中转模式（默认）",
         "modeRelayDesc": "每个目标一个本机中转口，久经验证的默认方式。",
@@ -164,7 +168,10 @@
         "modeHint": "节点启动时生效。直连模式支持 IP 与 MagicDNS 域名形式的服务器地址。",
         "modeRestartTitle": "重启节点以应用？",
         "modeRestartMessage": "保存当前全部设置并重启节点，以应用新的连接模式？",
-        "help": "首次连接可使用 Auth Key，也可在控制服务器网页上交互式确认（Headscale 0.23+）。节点身份会保存在本机，之后启动会自动重连。到 opencode 服务器的流量经由你的 tailnet 端到端加密。",
+        "forgetDevice": "忘记此设备",
+        "resetTitle": "忘记此设备？",
+        "resetMessage": "将从本机移除该节点的身份，下次启动需重新提供 Auth Key 或审批。控制服务器地址与节点名会保留。",
+        "help": "首次连接可使用 Auth Key，也可在控制服务器网页上交互式确认（Headscale 0.23+）。两个字段均可留空，以接入官方 Tailscale 网络。节点身份会保存在本机，之后启动会自动重连。到 opencode 服务器的流量经由你的 tailnet 端到端加密。",
         "errors": {
           "configRequired": "启动 Tailscale 需要先填写 Auth Key 或控制服务器地址。",
           "moduleUnavailable": "当前平台不支持 Tailscale。"
@@ -346,8 +353,7 @@
         "connectCardDesc": "将手机桥接到您的 opencode 服务器 — 无需配置隧道或防火墙。一键连接，随时随地。",
         "advancedLink": "高级选项（隧道、云端、身份验证）",
         "viaTailscale": "通过内嵌 Tailscale 连接",
-        "viaTailscaleHint": "流量经由 App 内嵌的加密 tailnet 节点 — 无需单独安装 Tailscale App",
-        "tailscaleSetupHint": "请先完成 Tailscale 配置：填写 Auth Key。"
+        "viaTailscaleHint": "流量经由应用内嵌的加密 tailnet 节点——无需单独安装 Tailscale 应用"
       },
       "waitlist": {
         "successText": "您已加入候补名单 — OpenCode Connect 准备就绪时我们会通过邮件通知您。",

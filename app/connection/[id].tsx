@@ -83,20 +83,6 @@ export default function EditConnectionScreen() {
       Alert.alert(t("connection.shared.alerts.invalidUrlTitle"), t("connection.shared.alerts.invalidUrlMessage"))
       return
     }
-    if (type === "tailscale") {
-      const tsState = useTailscale.getState()
-      if (tsState.authKey.trim() === "" && tsState.controlUrl.trim() === "") {
-        Alert.alert(
-          t("connection.shared.alerts.tailscaleConfigTitle"),
-          t("connection.shared.alerts.tailscaleConfigMessage"),
-          [
-            { text: t("common.cancel"), style: "cancel" },
-            { text: t("settings.tailscale.openSettings"), onPress: () => router.push("/settings/tailscale") },
-          ],
-        )
-        return
-      }
-    }
 
     setIsTesting(true)
     const result = await testConnection(

@@ -133,8 +133,11 @@
         "identityTitle": "ID",
         "controlUrl": "コントロールサーバー URL",
         "controlUrlHint": "Headscale（または Tailscale）のコントロールサーバー URL。例: https://headscale.example.com。空欄の場合は公式 Tailscale ネットワークを使用します。",
+        "invalidControlTitle": "コントロールサーバー URL が無効です",
+        "invalidControlMessage": "コントロールサーバー URL は http:// または https:// で始まる必要があります。空欄にすると公式 Tailscale ネットワークを使用します。",
+        "invalidControlUrl": "コントロールサーバー URL が無効です — http:// または https:// で始まる必要があります。",
         "authKey": "認証キー",
-        "authKeyHint": "省略可。空欄の場合は起動後、コントロールサーバーの Web UI で登録を承認してください。Android Keystore に保存されます",
+        "authKeyHint": "省略可。空欄の場合は起動後、コントロールサーバーの Web UI で登録を承認してください。URL も空欄の場合は公式 Tailscale ネットワークに登録されます。Android Keystore に保存されます",
         "hostnameLabel": "tailnet 上のノード名",
         "hostnameHint": "空欄で自動生成されます",
         "start": "開始",
@@ -156,6 +159,7 @@
         "allowInsecureControl": "平文コントロールサーバーを許可（非推奨）",
         "ephemeralLabel": "エフェメラルノード",
         "ephemeralHint": "オフラインになった後まもなく tailnet からこのデバイスの登録を解除します。認証キーとの併用を推奨。キーレス登録の場合は起動のたびに再承認が必要です。",
+        "ephemeralNeedsKeyHint": "認証キーが必要です。キーがないと起動のたびに再承認されます。",
         "connectionModeTitle": "接続方式",
         "modeRelay": "リレー（デフォルト）",
         "modeRelayDesc": "対象ごとにローカルリレーポートを 1 つ使用する、実績のあるデフォルト方式。",
@@ -164,7 +168,10 @@
         "modeHint": "ノード起動時に適用されます。ダイレクトモードは IP および MagicDNS 形式のサーバーアドレスに対応しています。",
         "modeRestartTitle": "ノードを再起動して適用しますか？",
         "modeRestartMessage": "現在の設定をすべて保存してノードを再起動し、新しい接続モードを適用しますか？",
-        "help": "初回接続は認証キー、またはコントロールサーバーの Web UI での対話承認（Headscale 0.23+）を使用します。ノード ID はこのデバイスに保存されるため、次回以降の起動は自動的に再接続されます。opencode サーバーへのトラフィックは tailnet 経由でエンドツーエンド暗号化されます。",
+        "forgetDevice": "このデバイスを忘れる",
+        "resetTitle": "このデバイスを忘れますか？",
+        "resetMessage": "このデバイスからノードの ID を削除するため、次回の起動には新しい認証キーまたは承認が必要になります。コントロールサーバー URL とノード名は保持されます。",
+        "help": "初回接続は認証キー、またはコントロールサーバーの Web UI での対話承認（Headscale 0.23+）を使用します。両フィールドを空欄にすると公式 Tailscale ネットワークに登録できます。ノード ID はこのデバイスに保存されるため、次回以降の起動は自動的に再接続されます。opencode サーバーへのトラフィックは tailnet 経由でエンドツーエンド暗号化されます。",
         "errors": {
           "configRequired": "Tailscale を開始するには、認証キーまたはコントロールサーバー URL を入力してください。",
           "moduleUnavailable": "このプラットフォームでは Tailscale を利用できません。"
@@ -346,8 +353,7 @@
         "connectCardDesc": "スマートフォンとopencodeサーバーをつなぎます。トンネルやファイアウォールの設定は不要で、どこからでもワンタップで接続できます。",
         "advancedLink": "詳細オプション（トンネル、クラウド、認証）",
         "viaTailscale": "内蔵 Tailscale 経由で接続",
-        "viaTailscaleHint": "アプリ内蔵の暗号化 tailnet ノード経由で通信します — 別途 Tailscale アプリは不要です",
-        "tailscaleSetupHint": "先に Tailscale を設定してください：認証キーを追加します。"
+        "viaTailscaleHint": "トラフィックはアプリに内蔵された暗号化 tailnet ノードを経由します — 別途 Tailscale アプリは不要です"
       },
       "waitlist": {
         "successText": "登録しました。OpenCode Connectの準備ができたら、メールでお知らせします。",

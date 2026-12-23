@@ -18,7 +18,7 @@ import { useTranslation } from "react-i18next"
 import * as Clipboard from "expo-clipboard"
 import { useTailscale } from "../../src/stores/tailscale"
 import { tailscaleNative } from "../../src/lib/tailscale"
-import { isInsecureControlUrl } from "../../src/lib/control-url"
+import { isInsecureControlUrl, isValidControlUrl } from "../../src/lib/control-url"
 import { controlUrlGate } from "../../src/lib/tailscale-policy"
 
 const PHASE_COLORS: Record<string, string> = {
@@ -32,7 +32,7 @@ export default function TailscaleSettingsScreen() {
   const isDark = colorScheme === "dark"
   const { t } = useTranslation()
 
-  const { phase, ipv4, ipv6, error, loginUrl, controlUrl, authKey, deviceName, busy, allowInsecureControl, ephemeral, directMode, loadConfig, saveConfig, setAllowInsecureControl, start, stop, refresh } =
+  const { phase, ipv4, ipv6, error, loginUrl, controlUrl, authKey, deviceName, busy, allowInsecureControl, ephemeral, directMode, loadConfig, saveConfig, setAllowInsecureControl, start, stop, refresh, resetIdentity } =
     useTailscale()
 
   const [controlUrlInput, setControlUrlInput] = useState("")
@@ -77,7 +77,8 @@ export default function TailscaleSettingsScreen() {
   // The control URL is optional: an empty value targets the official
   // Tailscale coordination server. The auth key is optional too: leave it
   // empty to approve the node interactively in the control server's web UI.
-  const configured = authKeyInput.trim() !== "" || controlUrlInput.trim() !== ""
+  // Both may be empty — that starts an official-Tailscale interactive login.
+  const configured = true
   const connected = phase === "connected"
   const dotColor = PHASE_COLORS[phase] ?? (isDark ? "#666666" : "#999999")
 
@@ -95,8 +96,17 @@ export default function TailscaleSettingsScreen() {
 
   // Shared insecure-control gate for every save+start path below: blocks
   // plaintext control servers outright, confirms first when consent was
-  // never granted. Resolves false when the caller must abort.
+  // never granted. Also validates the URL shape so a bare hostname fails with
+  // a localized message instead of a raw native error. Resolves false when
+  // the caller must abort.
   const gateControlUrl = async () => {
+    if (controlUrlInput.trim() !== "" && !isValidControlUrl(controlUrlInput)) {
+      Alert.alert(
+        t("settings.tailscale.page.invalidControlTitle"),
+        t("settings.tailscale.page.invalidControlMessage"),
+      )
+      return false
+    }
     const decision = controlUrlGate(isInsecureControlUrl(controlUrlInput), allowInsecureControl)
     if (decision === "block") {
       Alert.alert(
@@ -107,6 +117,27 @@ export default function TailscaleSettingsScreen() {
     }
     if (decision === "confirm") return confirmInsecureControl()
     return true
+  }
+
+  const confirmReset = () =>
+    new Promise<boolean>((resolve) => {
+      Alert.alert(
+        t("settings.tailscale.page.resetTitle"),
+        t("settings.tailscale.page.resetMessage"),
+        [
+          { text: t("common.cancel"), style: "cancel", onPress: () => resolve(false) },
+          { text: t("common.ok"), onPress: () => resolve(true) },
+        ],
+      )
+    })
+
+  const handleReset = async () => {
+    if (!(await confirmReset())) return
+    await resetIdentity()
+    // Drop the locally mirrored auth key so the form reflects the reset; the
+    // node re-enrolls fresh on the next start.
+    setAuthKeyInput("")
+    setShowKey(false)
   }
 
   const handleToggle = async () => {
@@ -143,7 +174,9 @@ export default function TailscaleSettingsScreen() {
           controlUrl: controlUrlInput,
           authKey: authKeyInput,
           hostname: hostnameInput,
-          ephemeral: ephemeralInput,
+          // Ephemeral requires a reusable auth key; a keyless enrollment has
+          // to re-approve on every start, so force it off without one.
+          ephemeral: ephemeralInput && authKeyInput.trim() !== "",
           directMode: directModeInput,
         })
         await stop()
@@ -164,7 +197,7 @@ export default function TailscaleSettingsScreen() {
       controlUrl: controlUrlInput,
       authKey: authKeyInput,
       hostname: hostnameInput,
-      ephemeral: ephemeralInput,
+      ephemeral: ephemeralInput && authKeyInput.trim() !== "",
       directMode: directModeInput,
     })
     await start()
@@ -335,9 +368,13 @@ export default function TailscaleSettingsScreen() {
             <Text style={[styles.label, isDark && styles.labelDark]}>
               {t("settings.tailscale.page.ephemeralLabel")}
             </Text>
-            <Switch value={ephemeralInput} onValueChange={setEphemeralInput} />
+            <Switch value={ephemeralInput} onValueChange={setEphemeralInput} disabled={authKeyInput.trim() === ""} />
           </View>
-          <Text style={[styles.hint, isDark && styles.hintDark]}>{t("settings.tailscale.page.ephemeralHint")}</Text>
+          <Text style={[styles.hint, isDark && styles.hintDark]}>
+            {authKeyInput.trim() === ""
+              ? t("settings.tailscale.page.ephemeralNeedsKeyHint")
+              : t("settings.tailscale.page.ephemeralHint")}
+          </Text>
 
           {showInsecureToggle && (
             <View style={styles.insecureRow}>
@@ -403,6 +440,12 @@ export default function TailscaleSettingsScreen() {
             ]}
           >
             {buttonLabel}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.resetButton} onPress={handleReset} disabled={busy}>
+          <Text style={[styles.resetButtonText, isDark && styles.resetButtonTextDark]}>
+            {t("settings.tailscale.page.forgetDevice")}
           </Text>
         </TouchableOpacity>
 
@@ -612,6 +655,23 @@ const styles = StyleSheet.create({
   },
   actionButtonTextStop: {
     color: "#ef4444",
+  },
+  resetButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#d1d5db",
+    marginTop: 12,
+  },
+  resetButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#ef4444",
+  },
+  resetButtonTextDark: {
+    color: "#f87171",
   },
   help: {
     fontSize: 13,

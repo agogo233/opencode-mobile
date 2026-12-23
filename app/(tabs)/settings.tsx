@@ -155,18 +155,17 @@ export default function SettingsScreen() {
     ])
   }, [t, setLocale, localeLabels])
 
-  const tsConfigured = tailscale.authKey.trim() !== "" || tailscale.controlUrl.trim() !== ""
+  // Both the control URL and the auth key may be empty (official Tailscale
+  // interactive login), so the node is always startable once configured.
   const tsSubtitle = !tailscaleNative()
     ? t("settings.tailscale.unavailable")
-    : !tsConfigured
-      ? t("settings.tailscale.subtitleIdle")
-      : tailscale.phase === "connected"
-        ? t("settings.tailscale.subtitleRunning", { ip: tailscale.ipv4 || tailscale.ipv6 || "—" })
-        : tailscale.phase === "connecting"
-          ? t("settings.tailscale.subtitleConnecting")
-          : tailscale.phase === "error"
-            ? t("settings.tailscale.subtitleError")
-            : t("settings.tailscale.subtitleOff")
+    : tailscale.phase === "connected"
+      ? t("settings.tailscale.subtitleRunning", { ip: tailscale.ipv4 || tailscale.ipv6 || "—" })
+      : tailscale.phase === "connecting"
+        ? t("settings.tailscale.subtitleConnecting")
+        : tailscale.phase === "error"
+          ? t("settings.tailscale.subtitleError")
+          : t("settings.tailscale.subtitleOff")
 
   const handleTailscaleToggle = useCallback(
     (enabled: boolean) => {
@@ -174,20 +173,9 @@ export default function SettingsScreen() {
         tailscale.stop()
         return
       }
-      if (!tsConfigured) {
-        Alert.alert(
-          t("connection.shared.alerts.tailscaleConfigTitle"),
-          t("connection.shared.alerts.tailscaleConfigMessage"),
-          [
-            { text: t("common.cancel"), style: "cancel" },
-            { text: t("settings.tailscale.openSettings"), onPress: () => router.push("/settings/tailscale") },
-          ],
-        )
-        return
-      }
       tailscale.start()
     },
-    [tailscale, tsConfigured, t],
+    [tailscale, t],
   )
 
   const chatDisplayLabels: Record<ChatDisplayMode, { label: string; description: string }> = {

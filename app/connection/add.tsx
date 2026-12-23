@@ -29,7 +29,6 @@ export default function AddConnectionScreen() {
   const { t } = useTranslation()
 
   const { addConnection, testConnection } = useConnections()
-  const tailscale = useTailscale()
 
   const [mode, setMode] = useState<"quick" | "advanced">("quick")
   const [type, setType] = useState<ConnectionType>("local")
@@ -66,19 +65,6 @@ export default function AddConnectionScreen() {
     return `${scheme}://${host}:${finalPort}`
   }
 
-  const tailscaleConfigured = tailscale.authKey.trim() !== "" || tailscale.controlUrl.trim() !== ""
-
-  const warnTailscaleConfig = () => {
-    Alert.alert(
-      t("connection.shared.alerts.tailscaleConfigTitle"),
-      t("connection.shared.alerts.tailscaleConfigMessage"),
-      [
-        { text: t("common.cancel"), style: "cancel" },
-        { text: t("settings.tailscale.openSettings"), onPress: () => router.push("/settings/tailscale") },
-      ],
-    )
-  }
-
   const handleQuickConnect = async () => {
     const serverUrl = buildUrl()
     if (!serverUrl) {
@@ -86,10 +72,6 @@ export default function AddConnectionScreen() {
       return
     }
     const connType: ConnectionType = viaTailscale ? "tailscale" : "local"
-    if (connType === "tailscale" && !tailscaleConfigured) {
-      warnTailscaleConfig()
-      return
-    }
 
     setIsConnecting(true)
 
@@ -170,10 +152,6 @@ export default function AddConnectionScreen() {
     }
     if (!parseUrl(url).valid) {
       Alert.alert(t("connection.shared.alerts.invalidUrlTitle"), t("connection.shared.alerts.invalidUrlMessage"))
-      return
-    }
-    if (type === "tailscale" && !tailscaleConfigured) {
-      warnTailscaleConfig()
       return
     }
 
@@ -323,13 +301,6 @@ export default function AddConnectionScreen() {
               </View>
               <Switch value={viaTailscale} onValueChange={setViaTailscale} trackColor={{ false: "#767577", true: "#22c55e" }} />
             </View>
-            {viaTailscale && !tailscaleConfigured && (
-              <TouchableOpacity style={styles.tsGuideBox} onPress={() => router.push("/settings/tailscale")}>
-                <Ionicons name="warning" size={16} color="#f59e0b" />
-                <Text style={styles.tsGuideText}>{t("connection.add.quick.tailscaleSetupHint")}</Text>
-                <Ionicons name="chevron-forward" size={16} color={isDark ? "#888888" : "#666666"} />
-              </TouchableOpacity>
-            )}
           </>
         )}
 
@@ -674,22 +645,6 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   tsToggleTextWrap: {
-    flex: 1,
-  },
-  tsGuideBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#fffbeb",
-    borderWidth: 1,
-    borderColor: "#fde68a",
-    borderRadius: 8,
-    padding: 12,
-    marginTop: 8,
-  },
-  tsGuideText: {
-    fontSize: 13,
-    color: "#92400e",
     flex: 1,
   },
   advancedLink: {

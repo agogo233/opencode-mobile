@@ -133,8 +133,11 @@
         "identityTitle": "Identity",
         "controlUrl": "Control server URL",
         "controlUrlHint": "Your Headscale (or Tailscale) control server, e.g. https://headscale.example.com. Leave empty to use the official Tailscale network.",
+        "invalidControlTitle": "Invalid control server URL",
+        "invalidControlMessage": "The control server URL must start with http:// or https://. Leave it empty to use the official Tailscale network.",
+        "invalidControlUrl": "Invalid control server URL — it must start with http:// or https://.",
         "authKey": "Auth key",
-        "authKeyHint": "Optional. Leave empty to approve this device in your control server's web UI instead; stored in the Android Keystore",
+        "authKeyHint": "Optional. Leave empty to approve this device in your control server's web UI instead — or, with the URL also empty, to enroll on the official Tailscale network. Stored in the Android Keystore",
         "hostnameLabel": "Node name on the tailnet",
         "hostnameHint": "Leave blank to auto-generate",
         "start": "Start",
@@ -144,7 +147,7 @@
         "stopping": "Stopping…",
         "cancel": "Cancel",
         "notConfiguredTitle": "Tailscale is not set up",
-        "notConfigured": "Enter your auth key or control server URL first.",
+        "notConfigured": "Enter an auth key or control server URL first.",
         "loginPendingTitle": "Approval required",
         "loginPendingHint": "Open the link and approve this device in your control server's web UI (sign in or use an API key). Headscale 0.23+ required.",
         "loginOpen": "Open approval page",
@@ -156,6 +159,7 @@
         "allowInsecureControl": "Allow plaintext control server (unsafe)",
         "ephemeralLabel": "Ephemeral node",
         "ephemeralHint": "Deregister the device from the tailnet shortly after going offline. Recommended with an auth key; keyless enrollment needs re-approval on every start.",
+        "ephemeralNeedsKeyHint": "Needs an auth key: without one the node re-approves on every start.",
         "connectionModeTitle": "Connection mode",
         "modeRelay": "Relay (default)",
         "modeRelayDesc": "One local relay port per target. The proven default.",
@@ -164,7 +168,10 @@
         "modeHint": "Applies when the node starts. Direct mode supports IP and MagicDNS server addresses.",
         "modeRestartTitle": "Restart node to apply?",
         "modeRestartMessage": "Save the current settings and restart the node to apply the new connection mode?",
-        "help": "The first connect uses an auth key, or interactive approval in your control server's web UI (Headscale 0.23+). The node identity is kept on this device, so later starts reconnect automatically. Traffic to the opencode server is end-to-end encrypted through your tailnet.",
+        "forgetDevice": "Forget this device",
+        "resetTitle": "Forget this device?",
+        "resetMessage": "This removes the node's identity from this device, so the next start needs a new auth key or approval. The control server URL and node name are kept.",
+        "help": "The first connect uses an auth key, or interactive approval in your control server's web UI (Headscale 0.23+). Both fields may be left empty to enroll on the official Tailscale network. The node identity is kept on this device, so later starts reconnect automatically. Traffic to the opencode server is end-to-end encrypted through your tailnet.",
         "errors": {
           "configRequired": "Enter an auth key or a control server URL to start Tailscale.",
           "moduleUnavailable": "Tailscale is unavailable on this platform."
@@ -346,8 +353,7 @@
         "connectCardDesc": "Bridge your phone to your opencode server — no tunnel setup, no firewall config. One-tap connect from anywhere.",
         "advancedLink": "Advanced options (tunnels, cloud, auth)",
         "viaTailscale": "Connect through built-in Tailscale",
-        "viaTailscaleHint": "Traffic goes through the app's embedded encrypted tailnet node — no separate Tailscale app needed",
-        "tailscaleSetupHint": "Set up Tailscale first: add your auth key."
+        "viaTailscaleHint": "Traffic goes through the app's embedded encrypted tailnet node — no separate Tailscale app needed"
       },
       "waitlist": {
         "successText": "You're on the list — we'll email you when OpenCode Connect is ready.",
