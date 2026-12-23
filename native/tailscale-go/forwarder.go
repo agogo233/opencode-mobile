@@ -619,6 +619,72 @@ func (f *Forwarder) GetTailscaleIPv6() string {
 	return ""
 }
 
+// Forget removes the node identity and tsnet state from disk so the next
+// start performs a fresh enrollment. It closes the node first and waits
+// (bounded) for any in-flight connect to finish tearing down before removing
+// the state directory, so the removal cannot race the backend's own writes.
+// The configured control URL and hostname are kept: a reset forgets the
+// device, not the server the user is pointing at.
+func (f *Forwarder) Forget() error {
+	f.mu.Lock()
+	server := f.server
+	phase := f.phase
+	cancel := f.enrollCancel
+	done := f.serverDone
+	stateDir := f.stateDir
+	f.server = nil
+	f.enrollCancel = nil
+	f.phase = "closed"
+	f.loginURL = ""
+	f.localAddresses = nil
+	f.authKey = ""
+	f.mu.Unlock()
+	f.StopSocks5()
+	f.StopAll()
+	if cancel != nil {
+		cancel()
+	}
+	if server != nil && phase != "connecting" {
+		_ = server.Close()
+		if done != nil {
+			close(done)
+		}
+	}
+	if done != nil && phase == "connecting" {
+		// The connect goroutine owns the teardown; wait for it (bounded).
+		timer := time.NewTimer(prevServerDrainTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			return errors.New("node did not finish shutting down in time")
+		}
+	}
+	if stateDir == "" {
+		return nil
+	}
+	// The marker is the enrollment sentinel; remove it first, then the dir.
+	_ = os.Remove(filepath.Join(stateDir, persistedLoginMarker))
+	if err := os.RemoveAll(stateDir); err != nil {
+		return fmt.Errorf("remove state directory: %w", err)
+	}
+	return nil
+}
+
+// ClearAuthKey removes the configured auth key from memory so an explicitly
+// stopped node does not retain identity material. It is a no-op while a
+// connect/enrollment attempt is still in flight: that attempt owns the secret
+// until it settles (its own error path redacts with it), and a subsequent
+// Configure overwrites it anyway.
+func (f *Forwarder) ClearAuthKey() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.server != nil || f.phase == "connecting" {
+		return
+	}
+	f.authKey = ""
+}
+
 // Close stops all forwards and the loopback SOCKS5 proxy and closes the tsnet
 // server. It is idempotent. An in-flight connect attempt is not closed here:
 // Close aborts its Up wait and the owning connect goroutine tears the server

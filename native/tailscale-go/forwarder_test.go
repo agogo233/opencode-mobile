@@ -33,6 +33,91 @@ func TestConfigureAllowsEmptyAuthKey(t *testing.T) {
 	}
 }
 
+func TestClearAuthKey(t *testing.T) {
+	f := New()
+	secret := "tskey-auth-secret"
+	if err := f.Configure(secret, "android", t.TempDir()); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	// Configured and idle: the key is redacted.
+	if got := f.redactLocked("boom "+secret+" bang"); got != "boom [redacted] bang" {
+		t.Fatalf("redactLocked before clear = %q, want redacted", got)
+	}
+	f.ClearAuthKey()
+	if got := f.redactLocked("boom " + secret + " bang"); got != "boom "+secret+" bang" {
+		t.Fatalf("redactLocked after clear = %q, want unredacted (key gone)", got)
+	}
+}
+
+func TestClearAuthKeyNoOpWhileConnecting(t *testing.T) {
+	f := New()
+	secret := "tskey-auth-secret"
+	if err := f.Configure(secret, "android", t.TempDir()); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	f.mu.Lock()
+	f.server = &tsnet.Server{}
+	f.phase = "connecting"
+	f.mu.Unlock()
+	// In-flight attempt keeps the key for its own error redaction.
+	f.ClearAuthKey()
+	f.mu.Lock()
+	cleared := f.authKey == ""
+	f.mu.Unlock()
+	if cleared {
+		t.Fatal("ClearAuthKey cleared the key during an in-flight connect")
+	}
+	if got := f.redactLocked("boom " + secret + " bang"); got != "boom [redacted] bang" {
+		t.Fatalf("redactLocked during connecting = %q, want redacted", got)
+	}
+}
+
+func TestForgetRemovesStateDir(t *testing.T) {
+	dir := t.TempDir()
+	f := New()
+	if err := f.Configure("", "android", dir); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, persistedLoginMarker), nil, 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tailscaled.state"), nil, 0o600); err != nil {
+		t.Fatalf("write state: %v", err)
+	}
+	if err := f.Forget(); err != nil {
+		t.Fatalf("Forget() error = %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state dir still exists after Forget: %v", err)
+	}
+	if got := f.GetPhase(); got != "closed" {
+		t.Fatalf("phase after Forget = %q, want closed", got)
+	}
+}
+
+func TestForgetRefusesWhileConnectingDrain(t *testing.T) {
+	dir := t.TempDir()
+	f := New()
+	if err := f.Configure("tskey-auth-secret", "android", dir); err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	done := make(chan struct{})
+	f.mu.Lock()
+	f.server = &tsnet.Server{}
+	f.phase = "connecting"
+	f.serverDone = done
+	f.mu.Unlock()
+	// The drain wait would block for prevServerDrainTimeout; close the done
+	// channel from another goroutine as the connect teardown would.
+	go func() { close(done) }()
+	if err := f.Forget(); err != nil {
+		t.Fatalf("Forget() error = %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state dir still exists after Forget: %v", err)
+	}
+}
+
 func TestCaptureLoginURL(t *testing.T) {
 	f := New()
 	f.mu.Lock()

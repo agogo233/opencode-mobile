@@ -40,7 +40,7 @@ test("direct unregister goes through the serialized tailscale op chain", () => {
   // band, or it can land after a serialized register of the same target.
   // Call-form match tolerates mentions of the name in comments.
   assert.doesNotMatch(src, /\.unregisterDirectHost\(/, "connections store must not call the native unregister directly")
-  assert.equal((src.match(/\.unregisterDirectTarget\(/g) ?? []).length, 3, "all three release sites route through the store action")
+  assert.equal((src.match(/\.unregisterDirectTarget\(/g) ?? []).length, 4, "all four release sites route through the store action")
   assert.match(tsSrc, /unregisterDirectTarget: \(target\) => enqueue\(\(\) => doUnregisterDirectTarget\(target\)\)/)
   assert.match(tsSrc, /native\.unregisterDirectHost\(target\)/, "the action forwards its target to the native unregister")
 })

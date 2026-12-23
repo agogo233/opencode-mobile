@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { NativeEventEmitter, NativeModule } from "react-native"
 import * as SecureStore from "expo-secure-store"
 import * as Crypto from "expo-crypto"
 import type { ServerConnection, ConnectionType } from "../lib/types"
@@ -645,6 +646,18 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
 
       await client.global.health(CONNECTION_TEST_TIMEOUT_MS)
       result = { ok: true, api: identity.api, serverVersion: identity.version, probeUrl: baseUrl }
+      // A successful probe also registers its target in the direct-connect
+      // allowlist (resolveBaseUrl side effect). A saved connection keeps it
+      // (it will re-register on the next client build anyway); a draft or an
+      // unsaved URL edit owns nothing, so release the target it just claimed
+      // to keep an abandoned edit from routing through the node.
+      if (connection.type === "tailscale" && useTailscale.getState().directMode) {
+        const target = directTargetFromUrl(connection.url)
+        const saved = get().connections.filter((c) => c.type === "tailscale")
+        if (target && !saved.some((c) => directTargetFromUrl(c.url) === target)) {
+          void useTailscale.getState().unregisterDirectTarget(target)
+        }
+      }
     } catch (error) {
       // A failed direct-connect probe left this target registered in the
       // allowlist (resolveBaseUrl registers it as a side effect). Release it
@@ -897,6 +910,20 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       })
     } catch (error) {
       if (get().activeConnection?.id !== active.id) return
+      // A transient node restart (network switch, background recovery) kills
+      // the loopback target before the rebuild below reopens it. Wait for the
+      // node to come back once instead of dropping the client and stranding
+      // the SSE stream; the tailscale connected-edge rebuild covers the rest.
+      if (error instanceof TailscaleUnavailableError) {
+        const status = await tailscaleNative()?.status().catch(() => null)
+        if (shouldAwaitNodeRetry(status?.phase)) {
+          set({ tailscaleConnecting: true, error: null })
+          const connected = await useTailscale.getState().waitForConnected(NODE_CONNECT_WAIT_MS)
+          if (connected && get().activeConnection?.id === active.id && !get().switching) {
+            return void get().reconnectActiveTailscaleClient()
+          }
+        }
+      }
       set({
         client: null,
         clientBase: null,
@@ -961,3 +988,16 @@ useTailscale.subscribe((ts, prev) => {
   if (ts.phase !== "connected" || prev.phase === "connected") return
   void useConnections.getState().reconnectActiveTailscaleClient()
 })
+
+// A network-switch node restart happens entirely natively: the store's phase
+// can sit at "connected" the whole time (it only re-reads status on a poll),
+// so the phase-edge subscription above never fires and the loopback target
+// dies silently. The native side emits this after such a restart; rebuild the
+// active client against a fresh target immediately instead of waiting on the
+// SSE reconnect backoff.
+const tsModule = tailscaleNative()
+if (tsModule) {
+  new NativeEventEmitter(tsModule as unknown as NativeModule).addListener("tailscaleStatusChanged", () => {
+    void useConnections.getState().reconnectActiveTailscaleClient()
+  })
+}

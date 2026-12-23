@@ -27,3 +27,19 @@ export function isInsecureControlUrl(url: string): boolean {
   if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(bare)) return false
   return true
 }
+
+// Whether a control-plane URL is syntactically usable by the embedded node.
+// Empty is allowed (it targets the official Tailscale coordination server);
+// anything else must be an http:// or https:// URL. The native side enforces
+// the same rule; this is just the early, localized UI check.
+export function isValidControlUrl(url: string): boolean {
+  const trimmed = url.trim()
+  if (trimmed === "") return true
+  if (!/^https?:\/\//i.test(trimmed)) return false
+  try {
+    new URL(trimmed)
+    return true
+  } catch {
+    return false
+  }
+}

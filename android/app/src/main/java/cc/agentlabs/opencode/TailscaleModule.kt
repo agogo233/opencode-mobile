@@ -6,12 +6,15 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableNativeMap
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import mobiletsnet.Forwarder
 import mobiletsnet.Mobiletsnet
@@ -28,6 +31,11 @@ class TailscalePackage : ReactPackage {
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }
+
+// Debounce for the network-change node restart: a single Wi-Fi <-> data
+// transition fires onAvailable + onCapabilitiesChanged + onLinkPropertiesChanged
+// in quick succession; coalescing avoids restarting the node once per event.
+private const val NETWORK_REBUILD_DEBOUNCE_MS = 1500L
 
 // Thin bridge to the embedded tsnet forwarder (mobiletsnet AAR). All work runs
 // on a single background executor because tsnet's connect path blocks for up
@@ -50,6 +58,27 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
     // compareAndSet keeps the flag and the actual callback registration in
     // step without a lock.
     private val networkWatcherRegistered = AtomicBoolean(false)
+
+    // Guards the started-identity snapshot below against a concurrent stop()
+    // clearing it mid-connect. The connect itself runs off this lock (it can
+    // block for minutes), so stop() never waits on a connect.
+    private val startLock = Any()
+
+    // Guards shutdown() so the deprecated onCatalystInstanceDestroy() and the
+    // current invalidate() can both fire without double-closing the forwarder.
+    private val destroyOnce = AtomicBoolean(false)
+
+    // Debounced network-change restart: coalesces the burst of connectivity
+    // callbacks (onAvailable + onCapabilitiesChanged + onLinkPropertiesChanged
+    // for the same transition) into one node restart.
+    private val rebuildHandler = Handler(Looper.getMainLooper())
+    private val nodeRestartRunnable = Runnable { restartNode() }
+    // Last default interface we observed while the node was up; "" means no
+    // default network. Used to detect a real interface switch or a loss+return.
+    @Volatile
+    private var lastDefaultIface = ""
+    @Volatile
+    private var networkLost = false
 
     // Set once the RN context is gone. The keyless-enrollment thread does not
     // run on the executor (which is shut down on destroy), so every start
@@ -75,12 +104,50 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
 
     override fun getName() = "Tailscale"
 
+    // NativeEventEmitter requires these even though the module emits no
+    // per-subscriber payload; keep them so addListener()/removeListener() on
+    // the JS side do not warn or drop the subscription.
+    @ReactMethod
+    fun addListener(eventName: String) {}
+
+    @ReactMethod
+    fun removeListeners(count: Int) {}
+
+    // Snapshot of the identity a running node was started with, captured under
+    // startLock so a network-change restart reuses exactly the same config.
+    private data class NodeIdentity(
+        val controlUrl: String,
+        val authKey: String,
+        val hostname: String,
+        val ephemeral: Boolean,
+    )
+
+    // RN 0.81 new architecture destroys native modules via invalidate(), not
+    // the deprecated onCatalystInstanceDestroy(); the forwarder would
+    // otherwise leak a live tsnet node (and its state directory lock) across
+    // a ReactHost reload. Keep the deprecated hook too so legacy bridges that
+    // still call it stay covered — destroyOnce makes the double call a no-op.
+    override fun invalidate() {
+        shutdown()
+        super.invalidate()
+    }
+
+    @Suppress("DEPRECATION")
     override fun onCatalystInstanceDestroy() {
+        shutdown()
+    }
+
+    private fun shutdown() {
+        if (!destroyOnce.compareAndSet(false, true)) return
         destroyed = true
         unregisterNetworkWatcher()
-        executor.execute {
-            forwarder.close()
-            clearStartedIdentity(keepAllowlist = false)
+        try {
+            executor.execute {
+                forwarder.close()
+                clearStartedIdentity(keepAllowlist = false)
+            }
+        } catch (_: RejectedExecutionException) {
+            // Already shut down; nothing to close.
         }
         // Graceful shutdown: the queued close task above still runs, but no
         // further work can be submitted after the catalyst instance is gone.
@@ -94,10 +161,12 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
     // allowlist is not identity material (host:port only), so keeping it
     // across stops does not widen the exposure.
     private fun clearStartedIdentity(keepAllowlist: Boolean) {
-        startedControlUrl = null
-        startedAuthKey = null
-        startedHostname = null
-        startedEphemeral = false
+        synchronized(startLock) {
+            startedControlUrl = null
+            startedAuthKey = null
+            startedHostname = null
+            startedEphemeral = false
+        }
         synchronized(socksLock) { TailscaleProxyState.socksPort = 0 }
         if (!keepAllowlist) {
             TailscaleProxyState.directHosts.clear()
@@ -119,46 +188,62 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun start(controlUrl: String, authKey: String, hostname: String, ephemeral: Boolean, promise: Promise) {
-        val task: () -> Unit = {
+        // The connect path blocks for up to 60s (auth key) or minutes (keyless
+        // approval). Run it on a dedicated thread — never the shared executor —
+        // so status()/forward()/stop() keep answering and the user can cancel a
+        // slow connect instead of watching "Starting…" freeze the UI.
+        Thread {
             try {
-                // A bare return label is not available on a function-type
-                // lambda, so the shutdown check aborts via the shared catch.
                 if (destroyed) throw IllegalStateException("Tailscale module destroyed")
-                // Interface info must be supplied before tsnet boots: Android
-                // denies Go's netlink interface enumeration on API 30+.
-                injectNetworkInterfaces()
-                registerNetworkWatcher()
-                val sameIdentity = forwarder.getPhase() == "connected" &&
-                    startedControlUrl == controlUrl &&
-                    startedAuthKey == authKey &&
-                    startedHostname == hostname &&
-                    startedEphemeral == ephemeral
-                if (!sameIdentity) {
-                    forwarder.close() // idempotent reset so a new config always applies
-                    TailscaleProxyState.socksPort = 0
-                    val stateDir = File(reactContext.filesDir, "tailscale").absolutePath
-                    forwarder.configureControl(authKey, controlUrl, hostname, stateDir)
-                    forwarder.setEphemeral(ephemeral)
-                    startedControlUrl = controlUrl
-                    startedAuthKey = authKey
-                    startedHostname = hostname
-                    startedEphemeral = ephemeral
-                    forwarder.connect()
+                val sameIdentity = synchronized(startLock) {
+                    forwarder.getPhase() == "connected" &&
+                        startedControlUrl == controlUrl &&
+                        startedAuthKey == authKey &&
+                        startedHostname == hostname &&
+                        startedEphemeral == ephemeral
                 }
+                if (!sameIdentity) connectNode(authKey, controlUrl, hostname, ephemeral, onlyIfConnected = false)
                 ensureSocks5Proxy()
                 promise.resolve(statusMap())
             } catch (e: Exception) {
+                // A stop/shutdown that raced this attempt surfaces the node's
+                // authoritative state on the JS side (it calls refresh());
+                // reject only genuine failures.
                 promise.reject("TS_START", e.message, e)
             }
+        }.apply { name = "tailscale-connect" }.start()
+    }
+
+    // Configures and (re)connects the node with the given identity. Shared by
+    // the user start path and the network-change restart. onlyIfConnected
+    // makes the restart path safe against a concurrent stop(): it re-checks
+    // under startLock that the node is still up before tearing it down, so a
+    // restart can never revive a node the user just stopped.
+    private fun connectNode(
+        authKey: String,
+        controlUrl: String,
+        hostname: String,
+        ephemeral: Boolean,
+        onlyIfConnected: Boolean,
+    ) {
+        // Interface info must be supplied before tsnet boots: Android denies
+        // Go's netlink interface enumeration on API 30+.
+        injectNetworkInterfaces()
+        registerNetworkWatcher()
+        synchronized(startLock) {
+            if (onlyIfConnected && forwarder.getPhase() != "connected") return
+            forwarder.close() // idempotent reset so a new config always applies
+            TailscaleProxyState.socksPort = 0
+            val stateDir = File(reactContext.filesDir, "tailscale").absolutePath
+            forwarder.configureControl(authKey, controlUrl, hostname, stateDir)
+            forwarder.setEphemeral(ephemeral)
+            startedControlUrl = controlUrl
+            startedAuthKey = authKey
+            startedHostname = hostname
+            startedEphemeral = ephemeral
         }
-        if (authKey.isBlank()) {
-            // Keyless interactive enrollment blocks for minutes while the user
-            // approves the node in the control server's web UI. Keep the shared
-            // executor free so status()/forward() keep answering meanwhile.
-            Thread(task, "tailscale-enroll").start()
-        } else {
-            dispatch(promise, task)
-        }
+        forwarder.connect()
+        ensureSocks5Proxy()
     }
 
     @ReactMethod
@@ -166,13 +251,33 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
         dispatch(promise) {
             try {
                 forwarder.close()
+                // A stopped node has no interface to watch: drop the callback so
+                // a background network change cannot trigger a node restart.
+                unregisterNetworkWatcher()
                 // Don't keep the identity (incl. the auth key) in memory once
                 // the user explicitly stopped the node; the direct-connect
                 // target registry survives so a restart reconnects instantly.
                 clearStartedIdentity(keepAllowlist = true)
+                forwarder.clearAuthKey()
                 promise.resolve(statusMap())
             } catch (e: Exception) {
                 promise.reject("TS_STOP", e.message, e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun reset(promise: Promise) {
+        dispatch(promise) {
+            try {
+                // Removes the enrolled identity from disk so the next start
+                // re-enrolls; the configured server/name survive. The forwarder
+                // is closed (and any in-flight connect drained) first.
+                forwarder.forget()
+                clearStartedIdentity(keepAllowlist = true)
+                promise.resolve(statusMap())
+            } catch (e: Exception) {
+                promise.reject("TS_RESET", e.message, e)
             }
         }
     }
@@ -349,12 +454,21 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
     private fun connectivity() =
         reactContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    private fun injectNetworkInterfaces() {
+    private fun injectNetworkInterfaces(): String {
         val cm = connectivity()
         val payload = JSONArray()
         var defaultIfName = ""
+        var defaultGateway = ""
         cm.activeNetwork?.let { network ->
-            cm.getLinkProperties(network)?.interfaceName?.let { defaultIfName = it }
+            cm.getLinkProperties(network)?.let { props ->
+                props.interfaceName?.let { defaultIfName = it }
+                for (route in props.routes) {
+                    if (route.isDefaultRoute) {
+                        defaultGateway = route.gateway?.hostAddress ?: ""
+                        break
+                    }
+                }
+            }
         }
         for (network in cm.allNetworks) {
             val props = cm.getLinkProperties(network) ?: continue
@@ -362,9 +476,14 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
             val caps = cm.getNetworkCapabilities(network)
             val iface = JSONObject()
             iface.put("name", name)
-            iface.put("index", 0)
+            // A real interface index matters to tailscale's netmon: it keys
+            // link state by index, so a constant 0 for every interface makes
+            // address/link-change correlation unreliable.
+            iface.put("index", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) props.interfaceIndex else 0)
             iface.put("mtu", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) props.mtu else 1500)
-            iface.put("up", caps != null)
+            // Only a network the OS considers internet-capable is usable for
+            // tsnet traffic; a captive/isolated network must read as down.
+            iface.put("up", caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
             iface.put("broadcast", true)
             iface.put("loopback", false)
             iface.put("pointToPoint", false)
@@ -381,23 +500,100 @@ class TailscaleModule(private val reactContext: ReactApplicationContext) :
             payload.put(iface)
         }
         forwarder.setAndroidNetworkInterfaces(payload.toString(), defaultIfName)
+        if (defaultGateway.isNotEmpty()) forwarder.setAndroidDefaultGateway(defaultGateway)
+        return defaultIfName
     }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            // Underlying network changed (Wi-Fi <-> data): re-feed the snapshot
-            // so tsnet's magicsock re-binds to the new default interface.
-            try {
-                injectNetworkInterfaces()
-            } catch (_: Exception) {
-                // best effort; the next callback will retry
+        override fun onAvailable(network: Network) = networkChanged()
+        override fun onLost(network: Network) = networkChanged()
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = networkChanged()
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = networkChanged()
+    }
+
+    // One entry point for every connectivity event: re-feed the interface
+    // snapshot (so tsnet's netmon sees the new addresses) and, when the
+    // default interface actually switched or was lost+returned while the node
+    // was connected, schedule a debounced node restart. The restart is the
+    // only reliable way to make tsnet re-bind its sockets to the new network —
+    // Android runs netmon's link monitor on a 10-minute poll, so the change
+    // would otherwise go unnoticed for up to that long.
+    private fun networkChanged() {
+        try {
+            val iface = injectNetworkInterfaces()
+            if (forwarder.getPhase() != "connected") {
+                lastDefaultIface = iface
+                networkLost = iface.isEmpty()
+                return
             }
+            if (iface.isEmpty()) {
+                // Network fully lost: record it and wait for it to come back.
+                networkLost = true
+                lastDefaultIface = ""
+                return
+            }
+            val changed = networkLost || (lastDefaultIface.isNotEmpty() && iface != lastDefaultIface)
+            lastDefaultIface = iface
+            networkLost = false
+            if (changed) scheduleNodeRestart()
+        } catch (_: Exception) {
+            // Best effort; the next callback retries.
+        }
+    }
+
+    // Coalesces the callback burst for one network transition into a single
+    // restart. Posting on the main looper keeps the callbacks (which arrive on
+    // ConnectivityManager's binder threads) from racing each other.
+    private fun scheduleNodeRestart() {
+        if (destroyed) return
+        rebuildHandler.removeCallbacks(nodeRestartRunnable)
+        rebuildHandler.postDelayed(nodeRestartRunnable, NETWORK_REBUILD_DEBOUNCE_MS)
+    }
+
+    private fun restartNode() {
+        if (destroyed || forwarder.getPhase() != "connected") return
+        val identity = synchronized(startLock) {
+            NodeIdentity(
+                startedControlUrl ?: "",
+                startedAuthKey ?: "",
+                startedHostname ?: "",
+                startedEphemeral,
+            )
+        }
+        Thread {
+            try {
+                // connectNode re-checks the phase under startLock, so a stop()
+                // that lands between here and the configure cannot be revived.
+                connectNode(identity.authKey, identity.controlUrl, identity.hostname, identity.ephemeral, onlyIfConnected = true)
+                emitStatusChanged()
+            } catch (_: Exception) {
+                emitStatusChanged()
+            }
+        }.apply { name = "tailscale-restart" }.start()
+    }
+
+    // Tell JS the node (re)started so the store can refresh its phase and the
+    // active client can be rebuilt against a fresh loopback target. Best
+    // effort: if the RN bridge is mid-reload this is a no-op and the existing
+    // status poll / SSE reconnect heal covers the recovery.
+    @Suppress("DEPRECATION")
+    private fun emitStatusChanged() {
+        runCatching {
+            val emitter = reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            emitter?.emit("tailscaleStatusChanged", statusMap())
         }
     }
 
     private fun registerNetworkWatcher() {
+        // Reserve the flag first so two concurrent registrations can't double
+        // register; roll it back when registration throws so a later start can
+        // retry instead of being stuck unregistered forever.
         if (!networkWatcherRegistered.compareAndSet(false, true)) return
-        connectivity().registerDefaultNetworkCallback(networkCallback)
+        try {
+            connectivity().registerDefaultNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+            networkWatcherRegistered.set(false)
+        }
     }
 
     private fun unregisterNetworkWatcher() {

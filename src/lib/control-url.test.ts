@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { isInsecureControlUrl } from "./control-url.ts"
+import { isInsecureControlUrl, isValidControlUrl } from "./control-url.ts"
 
 test("https URLs are never flagged", () => {
   assert.equal(isInsecureControlUrl("https://headscale.example.com"), false)
@@ -43,4 +43,19 @@ test("http URLs just outside the private ranges are flagged", () => {
 
 test("unparseable http URLs are treated as insecure", () => {
   assert.equal(isInsecureControlUrl("http://"), true)
+})
+
+test("isValidControlUrl accepts empty and http(s) URLs", () => {
+  assert.equal(isValidControlUrl(""), true)
+  assert.equal(isValidControlUrl("   "), true)
+  assert.equal(isValidControlUrl("https://headscale.example.com"), true)
+  assert.equal(isValidControlUrl("http://10.0.0.1:8080"), true)
+  assert.equal(isValidControlUrl("https://node.tailnet:8443/path"), true)
+})
+
+test("isValidControlUrl rejects bare hosts and garbage", () => {
+  assert.equal(isValidControlUrl("headscale.example.com"), false)
+  assert.equal(isValidControlUrl("ftp://headscale.example.com"), false)
+  assert.equal(isValidControlUrl("http://"), false)
+  assert.equal(isValidControlUrl("not a url"), false)
 })

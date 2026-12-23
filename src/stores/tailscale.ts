@@ -9,7 +9,7 @@ import {
   type TailscaleStatus,
 } from "../lib/tailscale"
 import { autoRetryAllowed, canStart, controlUrlGate, pollUntilConnected } from "../lib/tailscale-policy"
-import { isInsecureControlUrl } from "../lib/control-url"
+import { isInsecureControlUrl, isValidControlUrl } from "../lib/control-url"
 
 export interface TailscaleConfig {
   controlUrl: string
@@ -63,6 +63,9 @@ interface TailscaleState {
   refresh: () => Promise<void>
   start: () => Promise<boolean>
   stop: () => Promise<void>
+  // Forget the enrolled node identity on disk and clear the stored auth key;
+  // the next start performs a fresh enrollment.
+  resetIdentity: () => Promise<void>
   // Ensure the node is connected and a loopback forward points at targetUrl.
   // Returns the local proxy port, or null when unavailable (not configured,
   // native module missing, or start failed). Starts the node automatically.
@@ -125,8 +128,10 @@ async function doStart(): Promise<boolean> {
   // the UI instead.
   if (!canStart(useTailscale.getState().phase)) return false
   const { controlUrl, authKey, deviceName, allowInsecureControl, ephemeral } = useTailscale.getState()
-  if (!authKey && !controlUrl) {
-    useTailscale.setState({ phase: "error", error: i18n.t("settings.tailscale.page.errors.configRequired") })
+  // Both may be empty: with neither set the node targets the official
+  // Tailscale coordination server and enrolls interactively.
+  if (controlUrl && !isValidControlUrl(controlUrl)) {
+    useTailscale.setState({ phase: "error", error: i18n.t("settings.tailscale.page.invalidControlUrl") })
     return false
   }
   // Default-deny for plaintext control servers on EVERY start path, not just
@@ -148,20 +153,16 @@ async function doStart(): Promise<boolean> {
     // Sync the routing switch before the node comes up, so the very first
     // request after connect already follows the chosen mode.
     await native.setDirectMode(useTailscale.getState().directMode)
-    if (authKey) {
-      const status = await native.start(controlUrl, authKey, deviceName, ephemeral)
-      useTailscale.setState(applyStatus(status))
-      return status.phase === "connected"
-    }
-    // Keyless interactive enrollment blocks the native call for minutes while
-    // the user approves the node in the control server's web UI. Fire and
-    // forget so the serial op chain stays free; progress is tracked via the
-    // status polling (phase "connecting" + loginUrl). Flip the phase
-    // optimistically so a rapid double-tap hits the canStart gate before the
-    // first native call even lands.
+    // Both the auth-key connect and the keyless enrollment can block the
+    // native call for up to a minute (auth key) or minutes (approval window).
+    // Fire and forget so the serial op chain stays free — status polling and
+    // waitForConnected observe progress, and a user stop() can cancel the
+    // attempt instead of queueing behind it. Flip the phase optimistically so
+    // a rapid double-tap hits the canStart gate before the first native call
+    // even lands.
     useTailscale.setState({ phase: "connecting", error: "" })
     void native
-      .start(controlUrl, "", deviceName, ephemeral)
+      .start(controlUrl, authKey, deviceName, ephemeral)
       .then((status) => {
         useTailscale.setState(applyStatus(status))
       })
@@ -194,6 +195,30 @@ async function doStop(): Promise<void> {
   }
 }
 
+async function doResetIdentity(): Promise<void> {
+  const native = tailscaleNative()
+  if (!native) return
+  useTailscale.setState({ busy: true })
+  try {
+    // The native side closes the node and deletes the enrolled identity; only
+    // then is it safe to clear the stored auth key.
+    const status = await native.reset()
+    useTailscale.setState(applyStatus(status))
+    await SecureStore.deleteItemAsync(TAILSCALE_STORAGE_KEYS.authKey)
+    useTailscale.setState({
+      authKey: "",
+      forwardId: null,
+      forwardPort: null,
+      forwardTarget: null,
+      socksPort: 0,
+    })
+  } catch (error) {
+    useTailscale.setState({ error: error instanceof Error ? error.message : String(error) })
+  } finally {
+    useTailscale.setState({ busy: false })
+  }
+}
+
 async function doReleaseForward(): Promise<void> {
   const native = tailscaleNative()
   if (!native) return
@@ -210,7 +235,6 @@ async function doReleaseForward(): Promise<void> {
 async function ensureNodeConnected(): Promise<boolean> {
   const native = tailscaleNative()
   if (!native) return false
-  const { authKey, controlUrl } = useTailscale.getState()
   let status = await native.status().catch(() => null)
   // Keep the store (and every banner/settings readout) on the native side's
   // real phase — the cold-start window spends a while in "connecting" and the
@@ -220,7 +244,6 @@ async function ensureNodeConnected(): Promise<boolean> {
     // An enrollment or connect attempt is already in flight; let it finish
     // (status polling drives the UI) instead of stacking another start.
     if (status?.phase === "connecting") return false
-    if (!authKey && !controlUrl) return false
     if (!autoRetryAllowed(lastAutoFailAt, Date.now())) return false
     const ok = await doStart()
     if (!ok) {
@@ -405,6 +428,8 @@ export const useTailscale = create<TailscaleState>((set) => ({
     }),
 
   stop: () => enqueue(() => doStop()),
+
+  resetIdentity: () => enqueue(() => doResetIdentity()),
 
   ensureForward: (targetUrl) => enqueue(() => doEnsureForward(targetUrl)),
 

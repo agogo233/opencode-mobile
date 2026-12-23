@@ -25,6 +25,9 @@ export interface TailscaleForward {
 interface TailscaleNativeModule {
   start(controlUrl: string, authKey: string, hostname: string, ephemeral: boolean): Promise<TailscaleStatus>
   stop(): Promise<TailscaleStatus>
+  // Removes the enrolled identity from disk (and closes the node); the next
+  // start performs a fresh enrollment.
+  reset(): Promise<TailscaleStatus>
   status(): Promise<TailscaleStatus>
   forward(targetUrl: string): Promise<TailscaleForward>
   stopForward(id: string): Promise<void>
