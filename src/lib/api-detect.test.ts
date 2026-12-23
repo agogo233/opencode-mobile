@@ -33,11 +33,13 @@ test("detectServerApi still classifies v2 when /api/info only answers 401", asyn
   // Recorded unauthenticated against v2.0.16: the route exists and demands a password,
   // while every v1 route on the same host falls through to the SPA. The 401
   // alone is ambiguous (an auth-enabled v1 also 401s unknown routes), so the
-  // health probe breaks the tie: on a v2 it SPA-falls-through to HTML.
+  // health probe breaks the tie: on a v2 it SPA-falls-through to HTML — and
+  // so does /api/health, a route only newer v2 builds have.
   const identity = await detectServerApi(
     probe({
       "/api/info": { status: 401, contentType: "", body: "" },
       "/global/health": { status: 200, contentType: "text/html", body: SPA_HTML },
+      "/api/health": { status: 200, contentType: "text/html", body: SPA_HTML },
     }),
   )
   assert.deepEqual(identity, { api: "v2" })
@@ -78,15 +80,44 @@ test("detectServerApi classifies v1 when health demands a password", async () =>
   assert.deepEqual(identity, { api: "v1" })
 })
 
+test("detectServerApi classifies a newer v2 server from its JSON /api/health", async () => {
+  // Recorded 2026-12 against a newer v2 build: /api/info is no longer a route
+  // (SPA fall-through), and neither is /global/health — only /api/health
+  // answers JSON, without a version field.
+  const identity = await detectServerApi(
+    probe({
+      "/api/info": { status: 200, contentType: "text/html", body: SPA_HTML },
+      "/global/health": { status: 200, contentType: "text/html", body: SPA_HTML },
+      "/api/health": { status: 200, contentType: "application/json", body: '{"healthy":true}' },
+    }),
+  )
+  assert.deepEqual(identity, { api: "v2" })
+})
+
+test("detectServerApi classifies a newer v2 server whose /api/health demands a password", async () => {
+  // A newer v2 that only guards real routes: unknown paths SPA-fall-through
+  // while /api/health 401s. The v1 check runs first, so this 401 — unlike a
+  // v1's — cannot be an unknown-route guard: it proves the route exists.
+  const identity = await detectServerApi(
+    probe({
+      "/api/info": { status: 200, contentType: "text/html", body: SPA_HTML },
+      "/global/health": { status: 200, contentType: "text/html", body: SPA_HTML },
+      "/api/health": { status: 401, contentType: "", body: "" },
+    }),
+  )
+  assert.deepEqual(identity, { api: "v2" })
+})
+
 test("detectServerApi rejects a server that answers HTML everywhere", async () => {
   await assert.rejects(
     detectServerApi(
       probe({
         "/api/info": { status: 200, contentType: "text/html", body: SPA_HTML },
         "/global/health": { status: 200, contentType: "text/html", body: SPA_HTML },
+        "/api/health": { status: 200, contentType: "text/html", body: SPA_HTML },
       }),
     ),
-    /neither \/api\/info \(v2\) nor \/global\/health \(v1\)/,
+    /\/api\/info, \/global\/health and \/api\/health all answered with HTML or errors/,
   )
 })
 

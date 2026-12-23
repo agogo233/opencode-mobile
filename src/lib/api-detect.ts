@@ -1,11 +1,17 @@
 // Decide which server API a connection speaks, from the response envelope alone.
 //
-// Verified against live servers on 2026-09-24:
+// Recorded against live servers:
+//
+//   2026-09-24:
 //   opencode v2.0.16   GET /api/info       -> 401 (route exists, auth required)
-//                                          -> 200 application/json when authenticated
+//                                        -> 200 application/json when authenticated
 //                      GET /global/health  -> 200 text/html   (SPA fall-through)
 //   opencode 1.18.32   GET /api/info       -> 200 text/html   (SPA fall-through)
 //                      GET /global/health  -> 200 application/json {healthy, version}
+//   2026-12:
+//   newer v2 builds    GET /api/info       -> 200 text/html   (route removed, SPA fall-through)
+//                      GET /global/health  -> 200 text/html   (SPA fall-through)
+//                      GET /api/health     -> 200 application/json {healthy: true} (no version)
 //
 // The discriminator is the content type, never the status code: an unknown route on
 // either server answers 200 with the web SPA's HTML, which is exactly how a v1 server
@@ -74,14 +80,24 @@ export async function detectServerApi(probe: ProbeRequest): Promise<ServerIdenti
     const version = versionFrom(health.body)
     return { api: "v1", ...(version ? { version } : {}) }
   }
-  // /api/info wanted credentials and /global/health is SPA HTML: that is the
-  // v2-with-auth shape.
+  // Newer v2 builds removed /api/info and answer /api/health with JSON
+  // { healthy: true } (no version field). Checked after the v1 tie-breaker:
+  // a v1 401s unknown routes before the SPA fall-through, and that 401 must
+  // not be read as a v2.
+  const apiHealth = await probe("/api/health")
+  if ((isJson(apiHealth.contentType) && apiHealth.status < 300) || wantsAuth(apiHealth.status)) {
+    const version = versionFrom(apiHealth.body)
+    return { api: "v2", ...(version ? { version } : {}) }
+  }
+
+  // /api/info wanted credentials yet both health routes SPA-fell-through:
+  // that is the older v2-with-auth shape.
   if (wantsAuth(info.status)) {
     return { api: "v2" }
   }
 
   throw new Error(
-    "Unsupported server: neither /api/info (v2) nor /global/health (v1) answered with JSON. " +
+    "Unsupported server: /api/info, /global/health and /api/health all answered with HTML or errors. " +
       "This looks like an opencode web page, not a server API.",
   )
 }

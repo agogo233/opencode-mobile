@@ -29,7 +29,7 @@ import {
 } from "./guarded-fetch"
 import { parsePageBodyFast } from "./page-fast-path"
 import { enforcePageBudget } from "./message-merge"
-import { apiErrorFor, isAuthStatus } from "./api-error"
+import { apiErrorFor, isAuthError, isAuthStatus } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
 import { createV1Client } from "./sdk-v1"
@@ -673,8 +673,20 @@ function createV2Client(config: ClientConfig) {
 
   return {
     global: {
-      // GET /api/info reports server identity/readiness — any 2xx means healthy.
+      // Newer v2 builds answer /api/health with JSON { healthy: true } (no
+      // version field); v2.0.16-era builds answer /api/info instead, where an
+      // unknown route SPA-falls-through to HTML. Try the new route first and
+      // fall back — an auth or network failure on either surfaces from the
+      // last attempt.
       health: async (timeoutMs?: number): Promise<HealthResponse> => {
+        const api = await request<{ healthy?: boolean }>(config, "/api/health", {}, timeoutMs).catch((error: unknown) => {
+          // A 401/403 rejected our credentials — retrying /api/info would
+          // only fail the same way (or SPA-fall-through to a parse error on
+          // builds without that route), so surface the auth failure as-is.
+          if (isAuthError(error)) throw error
+          return null
+        })
+        if (api) return { healthy: true, version: "" }
         const info = await request<{ version?: string }>(config, "/api/info", {}, timeoutMs)
         return { healthy: true, version: info.version ?? "" }
       },
