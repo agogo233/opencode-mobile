@@ -48,3 +48,13 @@ test("the sessions list refreshes immediately on cold start but defers on re-foc
   )
   assert.match(index, /clearTimeout\(timer\)/, "the deferred refresh must cancel on blur")
 })
+
+test("a connection switch loads the list immediately, not after the deferral", () => {
+  // Switching connections clears the client and republishes it on completion;
+  // the re-focus deferral must be bypassed for that transition so the list
+  // reacts without the user re-tapping the tab.
+  const index = read("../app/(tabs)/index.tsx")
+  assert.match(index, /lastClientRef = useRef<typeof client>\(null\)/, "the list must track the last loaded client")
+  assert.match(index, /const clientChanged = client !== lastClientRef\.current/, "a client change must be detected")
+  assert.match(index, /firstListFocusRef\.current \|\| clientChanged/, "a client change must load immediately")
+})

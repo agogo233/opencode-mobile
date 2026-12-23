@@ -251,6 +251,14 @@ function clientFor(directory?: string): Client | null {
   return connState.client
 }
 
+// True while the active connection is being switched/rebuilt. Session actions
+// must no-op (not set an error, not flip isLoading) during this window: the
+// client is deliberately cleared, and the session screen re-runs its select
+// once the new client publishes (see app/session/[id].tsx focus effect).
+function isSwitching(): boolean {
+  return useConnections.getState().switching
+}
+
 async function loadOlderFlight(
   set: (partial: Partial<SessionsState> | ((state: SessionsState) => Partial<SessionsState>)) => void,
   get: () => SessionsState,
@@ -354,6 +362,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   childrenError: null,
 
   loadSessions: async () => {
+    if (isSwitching()) return
     const connState = useConnections.getState()
     // Use a directory-less client so the server returns sessions from ALL projects,
     // not just the one matching the active connection's directory header.
@@ -385,6 +394,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   // failure here never touches the root list or the transcript: the section
   // shows its own error + retry.
   loadChildren: async (parentID) => {
+    if (isSwitching()) return
     const connState = useConnections.getState()
     const client = connState.clientForDirectory(undefined) || connState.client
     if (!client) {
@@ -407,6 +417,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   selectSession: async (sessionID, directory) => {
     // Use directory-specific client if the session belongs to a different project
     const connState = useConnections.getState()
+    if (connState.switching) return
     const client = directory ? connState.clientForDirectory(directory) : connState.client
     if (!client) {
       set({ error: "errors.noActiveConnection" })
@@ -489,6 +500,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
 
   loadOlderMessages: async () => {
+    if (isSwitching()) return
     if (olderFlight && Date.now() - olderFlightStartedAt > OLDER_FLIGHT_STUCK_MS) {
       olderFlight = null
       set({ loadingMore: false })
@@ -505,6 +517,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
 
   createSession: async (title, directory) => {
     const connState = useConnections.getState()
+    if (connState.switching) return null
     const client = directory ? (connState.clientForDirectory(directory) ?? connState.client) : connState.client
     if (!client) {
       set({ error: "errors.noActiveConnection" })
@@ -536,6 +549,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
 
   deleteSession: async (sessionID) => {
+    if (isSwitching()) return
     const session = get().sessions.find((s) => s.id === sessionID)
     const client = clientFor(session?.directory)
     if (!client) {
@@ -571,6 +585,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
 
   sendMessage: async (text, model, agent, files, variant) => {
+    if (isSwitching()) return
     const client = clientFor(get().currentSession?.directory)
     const session = get().currentSession
     if (!client || !session) {
@@ -705,6 +720,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
 
   refreshMessages: async () => {
+    if (isSwitching()) return
     // A cold select is in flight: its snapshot may predate the event
     // this refresh reconciles, and the select commit would land over
     // the refresh. Queue instead — the commit drains the flag.
@@ -783,6 +799,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   // anything itself. Returns the reverted message's text/files so the
   // caller can prefill the composer.
   revertToMessage: async (messageID) => {
+    if (isSwitching()) return { ok: false, reason: "error" }
     const client = clientFor(get().currentSession?.directory)
     const session = get().currentSession
     if (!client || !session) return { ok: false, reason: "error" }

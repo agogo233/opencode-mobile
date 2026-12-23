@@ -34,3 +34,11 @@ test("the cache slot is only recorded after a fully successful load", () => {
   const loaded = catalog.indexOf("loaded: true")
   assert.ok(guard > 0 && loaded > guard && cache > guard, "loaded/cachedAs must sit behind the all-or-nothing guard")
 })
+
+test("the cache identity excludes lastConnected so switches reuse the catalog", () => {
+  // A switch back to the same server must reuse the fetched catalog instead
+  // of re-fetching three payloads; lastConnected changes on every switch.
+  assert.doesNotMatch(catalog, /lastConnected \?\? 0/, "the identity must not include lastConnected")
+  assert.match(catalog, /active\.url/, "the identity must key on the server URL")
+  assert.match(catalog, /active\.username \?\? ""/, "the identity must key on the credential identity")
+})

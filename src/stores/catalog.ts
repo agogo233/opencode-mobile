@@ -88,8 +88,15 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     const key = directory ?? ""
     const connState = useConnections.getState()
     const active = connState.activeConnection
+    // Identity keys the cache on what the catalog actually depends on: the
+    // server (url), the project scope (directory), and the credential
+    // identity (username). `lastConnected` is deliberately excluded — a
+    // switch back to the same server must reuse the already-fetched catalog
+    // instead of re-fetching 3 payloads. Trade-off: a server-side catalog
+    // change (new model/proxy) needs a re-enter or a pull-to-refresh to show
+    // up; acceptable, since the catalog only feeds the composer pickers.
     const identity = active
-      ? `${active.id}:${active.lastConnected ?? 0}:${active.url}:${active.directory ?? ""}`
+      ? `${active.id}:${active.url}:${active.directory ?? ""}:${active.username ?? ""}:${active.api ?? ""}`
       : ""
     if (identity && cachedAs.get(key) === identity) return
     const inflight = loadInflight

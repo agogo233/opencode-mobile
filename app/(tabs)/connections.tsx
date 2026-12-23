@@ -1,5 +1,5 @@
 import { useCallback } from "react"
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, useColorScheme, Alert, Platform, ToastAndroid } from "react-native"
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, useColorScheme, Alert, Platform, ToastAndroid, ActivityIndicator } from "react-native"
 import * as Clipboard from "expo-clipboard"
 import { router, useFocusEffect } from "expo-router"
 import { Ionicons } from "@expo/vector-icons"
@@ -15,6 +15,7 @@ function ConnectionItem({
   connection,
   isDark,
   isActive,
+  isSwitching,
   directMode,
   onSelect,
   onEdit,
@@ -23,6 +24,7 @@ function ConnectionItem({
   connection: ServerConnection
   isDark: boolean
   isActive: boolean
+  isSwitching: boolean
   directMode: boolean
   onSelect: () => void
   onEdit: () => void
@@ -82,13 +84,15 @@ function ConnectionItem({
           >
             {connection.name}
           </Text>
-          {isActive && (
+          {isSwitching ? (
+            <ActivityIndicator size="small" color={isDark ? "#8b5cf6" : "#6d28d9"} testID={`connection-switching-${connection.id}`} />
+          ) : isActive ? (
             <View style={[styles.activeBadge, isDark && styles.activeBadgeDark]}>
               <Text style={[styles.activeBadgeText, isDark && styles.activeBadgeTextDark]}>
                 {t("connectionsList.activeBadge")}
               </Text>
             </View>
-          )}
+          ) : null}
         </View>
         <View style={styles.connectionUrlRow}>
           <Text
@@ -147,6 +151,7 @@ export default function ConnectionsScreen() {
   const activeConnection = useConnections((s) => s.activeConnection)
   const setActiveConnection = useConnections((s) => s.setActiveConnection)
   const removeConnection = useConnections((s) => s.removeConnection)
+  const switchingId = useConnections((s) => s.switchingId)
   const directMode = useTailscale((s) => s.directMode)
   const { pageSize, setPageSize } = useSettings()
 
@@ -187,6 +192,7 @@ export default function ConnectionsScreen() {
             connection={item}
             isDark={isDark}
             isActive={activeConnection?.id === item.id}
+            isSwitching={switchingId === item.id}
             directMode={directMode}
             onSelect={() => setActiveConnection(item.id)}
             onEdit={() => router.push(`/connection/${item.id}`)}

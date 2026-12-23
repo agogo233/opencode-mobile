@@ -105,15 +105,19 @@ test("client builds flag tailscaleConnecting while the node starts", () => {
   const setStart = src.indexOf("setActiveConnection: async")
   const setBlock = src.slice(setStart, src.indexOf("testConnection:", setStart))
   const setRaise = setBlock.indexOf("tailscaleConnecting: true")
-  assert.ok(setRaise >= 0 && setRaise < setBlock.indexOf("await resolveBaseUrl(active)"), "setActiveConnection raises before building")
+  assert.ok(setRaise >= 0 && setRaise < setBlock.indexOf("resolveBaseUrl(active)"), "setActiveConnection raises before building")
   // Build-rethrow, persist-rethrow and the success-path final set all clear.
   assert.ok((setBlock.match(/tailscaleConnecting: false/g) ?? []).length >= 3, "all setActiveConnection exits clear the flag")
+  // The switch must clear the client eagerly so no consumer can keep riding
+  // the previous connection's client while the new one is built.
+  assert.match(setBlock, /switching: true,/, "setActiveConnection must flag the optimistic switch")
+  assert.match(setBlock, /switchingId: id,/, "setActiveConnection must record which connection is switching")
 })
 
 test("the active tailscale client is rebuilt when the node comes back", () => {
   // Guards keep the rebuild a no-op during cold start (loadConnections owns
   // that) and for non-tailscale actives; it only fires on the connected edge.
-  assert.match(src, /if \(get\(\)\.isLoading\) return/)
+  assert.match(src, /if \(get\(\)\.isLoading \|\| get\(\)\.switching\) return/)
   assert.match(src, /if \(active\?\.type !== "tailscale"\) return/)
   assert.match(src, /useTailscale\.subscribe\(\(ts, prev\) => \{/, "module-level node transition drives the rebuild")
   assert.match(src, /ts\.phase !== "connected" \|\| prev\.phase === "connected"/)

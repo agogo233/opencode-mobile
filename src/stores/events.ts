@@ -146,6 +146,13 @@ const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const
 const PROLONGED_DISCONNECT_MS = 30_000
 // Message-tail probes per inference pass — one bounded request per candidate.
 const PROBE_LIMIT = 10
+// Activity-inference probes are a background nicety (they only mark
+// possibly-running rows the SSE never spoke for); they must not compete with
+// the first conversation load or the list paint. Bounded concurrency keeps
+// the burst off the server/network, and the short deferral pushes it out of
+// the first-paint window entirely.
+const INFER_PROBE_CONCURRENCY = 2
+const INFER_PROBE_DEFER_MS = 300
 
 // Short display form of an SSE disconnect reason for the reconnect banner
 // (issue #214 AF-4). Errors stringify as "Error: <message>" — drop the
@@ -350,27 +357,34 @@ export async function inferActiveSessions(sessions: Session[]) {
   const epoch = inferenceEpoch
   const { inferred, probe } = planActivityInference(sessions, (id) => useEvents.getState().sessionStatus[id])
 
+  // Defer past the transition/first-paint window before issuing any probe.
+  await new Promise((resolve) => setTimeout(resolve, INFER_PROBE_DEFER_MS))
+  // A switch happened during the deferral — its guesses belong elsewhere.
+  if (epoch !== inferenceEpoch) return
+
   const connState = useConnections.getState()
-  await Promise.all(
-    probe
-      .sort((a, b) => b.time.updated - a.time.updated)
-      .slice(0, PROBE_LIMIT)
-      .map(async (session) => {
-        try {
-          const client = session.directory
-            ? connState.clientForDirectory(session.directory) ?? connState.client
-            : connState.client
-          if (!client) return
-          const response = await client.session.messages(session.id, { limit: 1 })
-          if (sessionLooksBusy((response || []).map((m) => m.info))) {
-            inferred[session.id] = true
-          }
-        } catch (err) {
-          // A failed probe just means no marker — SSE stays the source of truth.
-          console.warn("[Events] Failed to probe session tail for", session.id, err)
-        }
-      }),
-  )
+  const ordered = probe.sort((a, b) => b.time.updated - a.time.updated).slice(0, PROBE_LIMIT)
+  const probeOne = async (session: Session) => {
+    try {
+      const client = session.directory
+        ? connState.clientForDirectory(session.directory) ?? connState.client
+        : connState.client
+      if (!client) return
+      const response = await client.session.messages(session.id, { limit: 1 })
+      if (sessionLooksBusy((response || []).map((m) => m.info))) {
+        inferred[session.id] = true
+      }
+    } catch (err) {
+      // A failed probe just means no marker — SSE stays the source of truth.
+      console.warn("[Events] Failed to probe session tail for", session.id, err)
+    }
+  }
+  // Run in bounded waves so a long list never fans out a request burst.
+  for (let i = 0; i < ordered.length; i += INFER_PROBE_CONCURRENCY) {
+    // A switch happened between waves — its guesses belong elsewhere.
+    if (epoch !== inferenceEpoch) return
+    await Promise.all(ordered.slice(i, i + INFER_PROBE_CONCURRENCY).map(probeOne))
+  }
   // The connection was switched/disconnected while this inference was in
   // flight — its guesses belong to the old connection, drop them.
   if (epoch !== inferenceEpoch) return

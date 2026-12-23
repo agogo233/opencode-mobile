@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import BottomSheet, { BottomSheetBackdrop, BottomSheetFlatList, BottomSheetTextInput } from "@gorhom/bottom-sheet"
@@ -41,6 +41,11 @@ export function DirectoryBrowserSheet({
   // fetch is in flight — the manual "Jump to path" input keeps working
   // either way.
   const [roots, setRoots] = useState<FileRoot[]>([])
+  // Whether the sheet is currently expanded. Drives the late start-directory
+  // effect: the caller sets startDirectory via setState and expands in the
+  // same tick, but a native Modal close can delay the re-render that carries
+  // the new prop, so on a fresh open startDirectory may still be null.
+  const [isOpen, setIsOpen] = useState(false)
   const loadToken = useRef(0)
 
   const load = useCallback(
@@ -122,11 +127,13 @@ export function DirectoryBrowserSheet({
     (index: number) => {
       if (index < 0) {
         wasOpen.current = false
+        setIsOpen(false)
         onDismiss?.()
         return
       }
       if (wasOpen.current) return // snap-point change while already open
       wasOpen.current = true
+      setIsOpen(true)
       setJumpPath("")
       const dir = startDirectoryRef.current
       if (dir) {
@@ -145,6 +152,15 @@ export function DirectoryBrowserSheet({
     },
     [enter, loadRoots, onDismiss],
   )
+
+  // A late-arriving start directory (set by the caller after the sheet was
+  // already open, e.g. a connection switch finishing behind the open) must
+  // still enter it instead of leaving the sheet stuck on the empty state.
+  useEffect(() => {
+    if (!isOpen || browseDir || !startDirectory) return
+    enter(startDirectory)
+    loadRoots(startDirectory)
+  }, [isOpen, browseDir, startDirectory, enter, loadRoots])
 
   const goUp = useCallback(() => {
     if (!browseDir) return

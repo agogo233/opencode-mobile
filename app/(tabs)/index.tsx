@@ -24,7 +24,6 @@ import { useSessions } from "../../src/stores/sessions"
 import { useShallow } from "zustand/react/shallow"
 import { useConnections } from "../../src/stores/connections"
 import { useEvents } from "../../src/stores/events"
-import { useCatalog } from "../../src/stores/catalog"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import type { Session, Project } from "../../src/lib/sdk"
 import { DirectorySwitcher, DirectoryBrowserSheet } from "../../src/components/chat"
@@ -237,6 +236,7 @@ export default function SessionsScreen() {
     switchDirectory,
     addRecentDirectory,
     recentDirectories,
+    switching,
   } = useConnections(
     useShallow((s) => ({
       activeConnection: s.activeConnection,
@@ -248,6 +248,7 @@ export default function SessionsScreen() {
       switchDirectory: s.switchDirectory,
       addRecentDirectory: s.addRecentDirectory,
       recentDirectories: s.recentDirectories,
+      switching: s.switching,
     })),
   )
   const authError = useEvents((s) => s.authError)
@@ -264,7 +265,6 @@ export default function SessionsScreen() {
   // Cold-start busy guesses for sessions SSE never spoke for (same cadence
   // as the records above — changes once per list load, not per streamed part).
   const inferredActive = useEvents((s) => s.inferredActive)
-  const loadCatalog = useCatalog((s) => s.load)
   const dirSheetRef = useRef<BottomSheet>(null)
   const browserSheetRef = useRef<BottomSheet>(null)
   const [browseStartDir, setBrowseStartDir] = useState<string | null>(null)
@@ -339,6 +339,11 @@ export default function SessionsScreen() {
     if (isFocused) setRows(liveRows)
   }, [isFocused, liveRows])
 
+  // A connection switch clears the client (and thus the list) until the
+  // rebuild settles; show the loading state for that window instead of a
+  // spurious "no sessions" empty state.
+  const listLoading = isLoading || switching
+
   // Fetch server-known projects when the new session modal opens
   useEffect(() => {
     if (!showNewSession || !client) return
@@ -349,13 +354,13 @@ export default function SessionsScreen() {
   }, [showNewSession, client])
 
   const handleSwitchDirectory = useCallback(
-    async (dir?: string) => {
-      await switchDirectory(dir)
-      loadSessions()
-      refreshProject()
-      loadCatalog()
+    (dir?: string) => {
+      // switchDirectory clears the client optimistically and rebuilds it in
+      // the background; the list/project reload happens off the republished
+      // client via the focus effect below, so nothing is awaited here.
+      switchDirectory(dir)
     },
-    [switchDirectory, loadSessions, refreshProject, loadCatalog],
+    [switchDirectory],
   )
 
   // First focus (cold start) refreshes immediately. Later focuses are pop-back
@@ -363,10 +368,17 @@ export default function SessionsScreen() {
   // the pop transition window, so defer just past it. Cancelled on blur so a
   // quick switch away skips the refresh (the next focus re-runs it).
   const firstListFocusRef = useRef(true)
+  // Tracks the client the list last loaded against. A connection switch
+  // clears the client and republishes it on completion; loading immediately
+  // on that transition (instead of waiting out the pop-back deferral) is what
+  // makes the list react to a switch without the user re-tapping.
+  const lastClientRef = useRef<typeof client>(null)
   useFocusEffect(
     useCallback(() => {
+      const clientChanged = client !== lastClientRef.current
+      lastClientRef.current = client
       if (!client) return
-      if (firstListFocusRef.current) {
+      if (firstListFocusRef.current || clientChanged) {
         firstListFocusRef.current = false
         loadSessions()
         refreshProject()
@@ -457,9 +469,10 @@ export default function SessionsScreen() {
 
   const onCreateSession = async () => {
     if (creatingInFlight.current) return
+    if (switching) return
     creatingInFlight.current = true
     try {
-      const session = await createSession()
+      const session = await createSession(undefined, activeConnection?.directory || currentProject?.path?.absolute)
       if (session) {
         router.push({
           pathname: `/session/[id]`,
@@ -475,6 +488,7 @@ export default function SessionsScreen() {
 
   const onCreateInDirectory = async (dir?: string) => {
     if (!activeConnection) return
+    if (switching) return
     if (creatingInFlight.current) return
     creatingInFlight.current = true
     setIsCreating(true)
@@ -528,6 +542,9 @@ export default function SessionsScreen() {
 
   const openBrowser = useCallback(
     (startDir: string | null, mode: "create" | "switch") => {
+      // A connection switch clears the client; opening the browser against it
+      // would just show a "no active connection" error.
+      if (switching) return
       setBrowseStartDir(startDir || serverHome || null)
       setBrowseMode(mode)
       if (mode === "create" && showNewSession) {
@@ -536,7 +553,7 @@ export default function SessionsScreen() {
       }
       browserSheetRef.current?.expand()
     },
-    [serverHome, showNewSession],
+    [serverHome, showNewSession, switching],
   )
 
   const onBrowserSelect = useCallback(
@@ -711,7 +728,7 @@ export default function SessionsScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={isDark ? "#ffffff" : "#0a0a0a"} />
         }
         ListEmptyComponent={
-          isLoading ? (
+          listLoading ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={isDark ? "#ffffff" : "#0a0a0a"} />
             </View>

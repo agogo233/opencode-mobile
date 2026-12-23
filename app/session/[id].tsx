@@ -268,6 +268,7 @@ export default function SessionScreen() {
   const activeConnection = useConnections((s) => s.activeConnection)
   const currentProject = useConnections((s) => s.currentProject)
   const serverHome = useConnections((s) => s.serverHome)
+  const switching = useConnections((s) => s.switching)
 
   // Use directory-aware client for sessions that belong to a project other than the active one
   const sessionClient = useMemo(
@@ -1013,6 +1014,9 @@ export default function SessionScreen() {
   // session's data (and its permission/question prompts) — so a user could
   // approve the wrong session's tool call. useFocusEffect re-binds this screen
   // to its own session whenever it becomes visible again.
+  // `client` in deps: a connection switch clears the client and republishes
+  // it on completion — selectSession no-ops while switching, so this re-run
+  // is what actually loads the session once the new client is ready.
   useFocusEffect(
     useCallback(() => {
       if (!id) return
@@ -1026,7 +1030,7 @@ export default function SessionScreen() {
         const c = directory ? (connState.clientForDirectory(directory) ?? connState.client) : connState.client
         if (c) refreshPending(c, id)
       })
-    }, [id, directory]),
+    }, [id, directory, client]),
   )
 
   // Sync model chip from latest assistant message
@@ -1702,13 +1706,19 @@ export default function SessionScreen() {
     [setModel],
   )
 
-  // Create a fresh session in the connection's default directory — same flow
-  // as the sessions-list FAB (see app/(tabs)/index.tsx onCreateSession).
+  // Create a fresh session in the same directory as the session currently on
+  // screen (falling back to the connection's default directory, then the
+  // server's current project) — same flow as the sessions-list FAB (see
+  // app/(tabs)/index.tsx onCreateSession).
   const handleNewSession = useCallback(async () => {
     if (creatingInFlight.current) return
+    if (switching) return
     creatingInFlight.current = true
     try {
-      const session = await createSession()
+      const session = await createSession(
+        undefined,
+        currentSession?.directory || directory || activeConnection?.directory || currentProject?.path?.absolute,
+      )
       if (!session) {
         Alert.alert(t("common.error"), t("sessionsList.alerts.createFailedMessage"))
         return
@@ -1720,7 +1730,7 @@ export default function SessionScreen() {
     } finally {
       creatingInFlight.current = false
     }
-  }, [createSession, router, t])
+  }, [createSession, router, t, currentSession?.directory, directory, activeConnection?.directory, currentProject?.path?.absolute, switching])
 
   // Current agent display
   const currentAgent = agents.find((a) => a.name === agent)

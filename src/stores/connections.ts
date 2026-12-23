@@ -32,6 +32,36 @@ const CONNECTION_TEST_TIMEOUT_MS = 12_000
 // reported phase.
 const NODE_CONNECT_WAIT_MS = 900_000
 
+// A user-initiated connection switch must not hang the UI on a slow node
+// start (cold tailscale connect can take tens of seconds). The wait is a
+// "give up observing" bound: the underlying native start still completes on
+// its own and the tailscale connected-edge rebuild recovers the client
+// afterwards; the guarded build below never publishes a stale result.
+const SWITCH_BUILD_TIMEOUT_MS = 20_000
+
+// Monotonic switch counter. Each setActiveConnection/updateConnection-active
+// rebuild bumps it; only the LATEST switch may publish its client, so rapid
+// A->B->A taps can't let an earlier slow build clobber the newer selection.
+let switchSeq = 0
+
+// Reject once `ms` elapses without the promise settling, leaving the
+// underlying work running. Used only to bound the UI-facing wait.
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TailscaleUnavailableError(i18n.t("errors.tailscaleUnavailable"))), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 // Cached auth so we can create directory-scoped clients without async SecureStore lookups
 interface ClientBase {
   baseUrl: string
@@ -51,6 +81,14 @@ interface ConnectionsState {
   // True while the active tailscale connection waits for the embedded node
   // and its loopback forward to come up (first paint must not block on it).
   tailscaleConnecting: boolean
+  // True while the active connection is being switched/rebuilt. The selection
+  // and active flags commit optimistically, but the client (and every
+  // client-scoped consumer) stays unavailable until the rebuild settles, so
+  // no request can ride a stale client of the previous connection.
+  switching: boolean
+  // Which connection the in-flight switch is for; lets the UI highlight the
+  // exact row being built.
+  switchingId: string | null
   error: string | null
 
   // Actions
@@ -175,6 +213,8 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
   recentDirectories: [],
   isLoading: true,
   tailscaleConnecting: false,
+  switching: false,
+  switchingId: null,
   error: null,
 
   loadConnections: async () => {
@@ -440,6 +480,11 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     // If removing active connection, clear client
     const wasActive = get().activeConnection?.id === id
     if (wasActive) {
+      // Invalidate any in-flight switch/rebuild for this connection: its
+      // completion would otherwise republish the just-removed connection as
+      // active, resurrecting it in the UI.
+      switchSeq++
+      set({ switching: false, switchingId: null, tailscaleConnecting: false })
       const newActive = connections[0] || null
       if (newActive) {
         // Mark new connection as active
@@ -481,71 +526,94 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       ...c,
       active: c.id === id,
     }))
-
-    await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
-
     const active = connections.find((c) => c.id === id) || null
+    const seq = ++switchSeq
+
+    // Optimistic commit: the selection highlights immediately and the client
+    // is cleared so no consumer can keep riding the previous connection's
+    // client while the new one is built. The rebuild happens in the
+    // background; switching stays true until it settles (or is superseded).
+    set({
+      connections,
+      activeConnection: active,
+      switching: true,
+      switchingId: id,
+      client: null,
+      clientBase: null,
+      currentProject: null,
+      serverHome: null,
+      tailscaleConnecting: false,
+    })
+    if (!active) {
+      set({ switching: false, switchingId: null })
+      return
+    }
+    if (active.type === "tailscale") set({ tailscaleConnecting: true })
+
     let client: Client | null = null
     let base: ClientBase | null = null
-    let project: Project | null = null
-    let home: string | null = null
-
-    if (active) {
-      const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`)
+    if (active.type === "tailscale") set({ tailscaleConnecting: true })
+    try {
+      // Password read and the URL/tunnel resolve are independent — run them
+      // together instead of serializing a SecureStore round-trip behind a
+      // potentially slow node start.
+      const [password, baseUrl] = await Promise.all([
+        SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`),
+        withTimeout(resolveBaseUrl(active), SWITCH_BUILD_TIMEOUT_MS),
+      ])
       const auth = buildAuth(active.username, password)
-      // Starting the node during this build can block for a while; flag it
-      // (the final set() below clears it on the success path).
-      if (active.type === "tailscale") set({ tailscaleConnecting: true })
-      try {
-        const baseUrl = await resolveBaseUrl(active)
-        const { api } = await resolveApi(active, auth, baseUrl)
-        const built = buildClient(baseUrl, active.directory, auth, api)
-        client = built.client
-        base = built.base
-
-        try {
-          const [proj, paths] = await Promise.all([
-            client.project.current().catch(() => null),
-            client.path.get().catch(() => null),
-          ])
-          project = proj
-          home = paths?.home || null
-        } catch {
-          // Server might be offline
-        }
-      } catch (error) {
-        // Selecting a tailscale connection while its tunnel is down: keep the
-        // selection (banner/diagnostics will explain) instead of crashing the
-        // tap handler with an unhandled rejection.
-        if (!(error instanceof TailscaleUnavailableError)) {
-          set({ tailscaleConnecting: false })
-          throw error
-        }
+      const { api } = await resolveApi(active, auth, baseUrl)
+      const built = buildClient(baseUrl, active.directory, auth, api)
+      client = built.client
+      base = built.base
+    } catch (error) {
+      // A failed build (tunnel down, node timed out) must never leave the
+      // selection stuck on "switching"; the banner/error explains it.
+      if (seq === switchSeq) {
+        set({
+          switching: false,
+          switchingId: null,
+          tailscaleConnecting: false,
+          error: error instanceof TailscaleUnavailableError ? error.message : "errors.loadConnections",
+        })
       }
-
-      // Update last connected time
-      active.lastConnected = Date.now()
-      try {
-        await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
-      } catch (error) {
-        // The connecting flag was raised above; never leave it stuck.
-        set({ tailscaleConnecting: false })
-        throw error
-      }
+      // Selecting a tailscale connection while its tunnel is down keeps the
+      // selection instead of crashing the tap handler; a genuine build error
+      // still rethrows so callers can react.
+      if (!(error instanceof TailscaleUnavailableError)) throw error
+      // The node's connected edge may have fired while switching was still
+      // true and got swallowed by the rebuild guard; re-arm the recovery so
+      // the client is rebuilt against the now-live forward instead of staying
+      // null until the user manually reconnects.
+      if (active.type === "tailscale") void get().reconnectActiveTailscaleClient()
+      return
     }
 
-    if (active?.type !== "tailscale") void useTailscale.getState().releaseForward()
+    // Update last connected time and persist the (re-probed) connection once.
+    active.lastConnected = Date.now()
+    try {
+      await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
+    } catch (error) {
+      if (seq === switchSeq) set({ switching: false, switchingId: null, tailscaleConnecting: false })
+      throw error
+    }
 
+    // A newer switch started while we were building — discard this build.
+    if (seq !== switchSeq) return
+    if (active.type !== "tailscale") void useTailscale.getState().releaseForward()
     set({
       connections,
       activeConnection: active,
       client,
       clientBase: base,
-      currentProject: project,
-      serverHome: home,
+      currentProject: null,
+      serverHome: null,
+      switching: false,
+      switchingId: null,
       tailscaleConnecting: false,
+      error: null,
     })
-    if (active && client) {
+    if (client) {
       const requestClient = client
       void fetchMetadataBehind(requestClient, () => get().client === requestClient, (proj, home) => {
         set({ currentProject: proj, serverHome: home })
@@ -669,53 +737,62 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       await SecureStore.setItemAsync(`${PASSWORDS_PREFIX}${id}`, password)
     }
 
-    // If updating active connection, recreate client
+    // If updating active connection, recreate client. The updated fields
+    // (url/auth/directory) are already persisted above; rebuild in the
+    // background with the same optimistic clear + generation guard as
+    // setActiveConnection so the UI shows the new values immediately and no
+    // request can ride the stale client.
     if (get().activeConnection?.id === id) {
       const active = connections.find((c) => c.id === id)!
-      const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${id}`)
-      const auth = buildAuth(active.username, password)
+      const seq = ++switchSeq
+      set({
+        connections,
+        activeConnection: active,
+        switching: true,
+        switchingId: id,
+        client: null,
+        clientBase: null,
+        currentProject: null,
+        serverHome: null,
+        tailscaleConnecting: active.type === "tailscale",
+      })
       try {
-        const baseUrl = await resolveBaseUrl(active)
+        const [storedPassword, baseUrl] = await Promise.all([
+          SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${id}`),
+          withTimeout(resolveBaseUrl(active), SWITCH_BUILD_TIMEOUT_MS),
+        ])
+        const auth = buildAuth(active.username, storedPassword)
         const { api, resolved } = await resolveApi(active, auth, baseUrl)
         const built = buildClient(baseUrl, active.directory, auth, api)
         if (resolved) await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
-        try {
-          const [project, paths] = await Promise.all([
-            built.client.project.current().catch(() => null),
-            built.client.path.get().catch(() => null),
-          ])
-          set({
-            connections,
-            activeConnection: active,
-            client: built.client,
-            clientBase: built.base,
-            currentProject: project,
-            serverHome: paths?.home || null,
-            tailscaleConnecting: false,
-          })
-        } catch {
-          set({
-            connections,
-            activeConnection: active,
-            client: built.client,
-            clientBase: built.base,
-            currentProject: null,
-            tailscaleConnecting: false,
-          })
-        }
-      } catch (error) {
-        // Edits to a tailscale connection are saved even when its tunnel is
-        // down; the rebuilt client simply waits for the node to come back.
-        if (!(error instanceof TailscaleUnavailableError)) throw error
+        if (seq !== switchSeq) return
         set({
           connections,
           activeConnection: active,
-          client: null,
-          clientBase: null,
+          client: built.client,
+          clientBase: built.base,
           currentProject: null,
           serverHome: null,
+          switching: false,
+          switchingId: null,
           tailscaleConnecting: false,
+          error: null,
         })
+        void fetchMetadataBehind(built.client, () => get().client === built.client, (proj, home) =>
+          set({ currentProject: proj, serverHome: home }),
+        )
+      } catch (error) {
+        if (seq === switchSeq) {
+          set({
+            switching: false,
+            switchingId: null,
+            tailscaleConnecting: false,
+            error: error instanceof TailscaleUnavailableError ? error.message : "errors.loadConnections",
+          })
+        }
+        // Edits to a tailscale connection are saved even when its tunnel is
+        // down; the rebuilt client simply waits for the node to come back.
+        if (!(error instanceof TailscaleUnavailableError)) throw error
       }
     } else {
       set({ connections })
@@ -735,6 +812,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
   },
 
   clientForDirectory: (directory) => {
+    // While a switch rebuild is in flight the client is cleared, but
+    // clientBase may still point at the previous connection — minting a
+    // directory-scoped client here would route requests to the OLD server.
+    if (get().switching) return null
     const base = get().clientBase
     if (!base) return null
     // Reuse current client if directory matches
@@ -751,9 +832,15 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     // duplicates + a mismatched "current directory" highlight).
     const trimmed = directory?.trim()
     const dir = trimmed ? stripTrailingSlash(trimmed) : undefined
-    await get().updateConnection(active.id, { directory: dir })
+    // Fire-and-forget: the rebuild happens in the background (the client is
+    // cleared optimistically and the sessions list reloads off the republished
+    // client), so the UI never waits on a possibly slow node start here. A
+    // build failure is already surfaced through the store's error field.
+    void get()
+      .updateConnection(active.id, { directory: dir })
+      .catch(() => {})
     // Record in recents if it's a real directory
-    if (dir) await get().addRecentDirectory(dir)
+    if (dir) void get().addRecentDirectory(dir)
   },
 
   addRecentDirectory: async (directory) => {
@@ -773,7 +860,9 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     // (A post-load background node wait may still overlap; that overlap is
     // safe — ensureForward is idempotent and the active-id guards below keep
     // both writes consistent — so this guard is a de-dup, not a mutex.)
-    if (get().isLoading) return
+    // A user-initiated switch rebuild owns the client; skip so the in-flight
+    // build isn't racing a separate republish.
+    if (get().isLoading || get().switching) return
     const active = get().activeConnection
     if (active?.type !== "tailscale") return
     set({ tailscaleConnecting: true })
@@ -824,7 +913,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     // republish the client when the server still classifies: the SSE
     // reconnect loop re-reads the store's client on its next attempt, so it
     // picks up the corrected transport there.
-    if (get().isLoading) return
+    if (get().isLoading || get().switching) return
     const active = get().activeConnection
     if (!active) return
     try {
