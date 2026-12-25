@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react"
 import { Stack, router } from "expo-router"
 import { StatusBar } from "expo-status-bar"
 import { useColorScheme, View, Text, ActivityIndicator, AppState, StyleSheet } from "react-native"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet"
 import { I18nextProvider, useTranslation } from "react-i18next"
@@ -17,8 +16,6 @@ import { useTailscale } from "../src/stores/tailscale"
 import { AuthGate } from "../src/components/AuthGate"
 import { ErrorBoundary } from "../src/components/ErrorBoundary"
 import * as notifications from "../src/lib/notifications"
-
-const queryClient = new QueryClient()
 
 // Global indicator shown while the active tailscale connection waits for the
 // embedded node and its loopback forward to come up. Renders on every screen
@@ -166,57 +163,55 @@ function RootLayout() {
   return (
     <ErrorBoundary>
       <I18nextProvider i18n={i18n}>
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <KeyboardProvider>
-        <BottomSheetModalProvider>
-          <QueryClientProvider client={queryClient}>
-            <AuthGate>
-            <View style={styles.flex}>
-              <TailscaleConnectingBanner />
-              <Stack
-                screenOptions={{
-                  headerStyle: {
-                    backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
-                  },
-                  headerTintColor: isDark ? "#ffffff" : "#0a0a0a",
-                  contentStyle: {
-                    backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
-                  },
-                }}
-              >
-                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                <Stack.Screen
-                  name="session/[id]"
-                  options={{
-                    title: t("session.titleFallback"),
-                    presentation: "card",
-                  }}
-                />
-                <Stack.Screen
-                  name="connection/add"
-                  options={{
-                    title: t("nav.addConnectionTitle"),
-                    presentation: "modal",
-                  }}
-                />
-                <Stack.Screen
-                  name="connection/[id]"
-                  options={{
-                    title: t("nav.editConnectionTitle"),
-                    presentation: "modal",
-                  }}
-                />
-                <Stack.Screen name="file-browser" options={{ title: t("fileBrowser.title") }} />
-                <Stack.Screen name="file-preview" options={{ title: t("filePreview.title") }} />
-                <Stack.Screen name="settings/tailscale" options={{ title: t("settings.tailscale.page.title") }} />
-              </Stack>
-            </View>
-              <StatusBar style={isDark ? "light" : "dark"} />
-            </AuthGate>
-          </QueryClientProvider>
-        </BottomSheetModalProvider>
-        </KeyboardProvider>
-      </GestureHandlerRootView>
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <KeyboardProvider>
+            <BottomSheetModalProvider>
+              <AuthGate>
+                <View style={styles.flex}>
+                  <TailscaleConnectingBanner />
+                  <Stack
+                    screenOptions={{
+                      headerStyle: {
+                        backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
+                      },
+                      headerTintColor: isDark ? "#ffffff" : "#0a0a0a",
+                      contentStyle: {
+                        backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
+                      },
+                    }}
+                  >
+                    <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                    <Stack.Screen
+                      name="session/[id]"
+                      options={{
+                        title: t("session.titleFallback"),
+                        presentation: "card",
+                      }}
+                    />
+                    <Stack.Screen
+                      name="connection/add"
+                      options={{
+                        title: t("nav.addConnectionTitle"),
+                        presentation: "modal",
+                      }}
+                    />
+                    <Stack.Screen
+                      name="connection/[id]"
+                      options={{
+                        title: t("nav.editConnectionTitle"),
+                        presentation: "modal",
+                      }}
+                    />
+                    <Stack.Screen name="file-browser" options={{ title: t("fileBrowser.title") }} />
+                    <Stack.Screen name="file-preview" options={{ title: t("filePreview.title") }} />
+                    <Stack.Screen name="settings/tailscale" options={{ title: t("settings.tailscale.page.title") }} />
+                  </Stack>
+                </View>
+                <StatusBar style={isDark ? "light" : "dark"} />
+              </AuthGate>
+            </BottomSheetModalProvider>
+          </KeyboardProvider>
+        </GestureHandlerRootView>
       </I18nextProvider>
     </ErrorBoundary>
   )
