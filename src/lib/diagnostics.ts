@@ -10,7 +10,7 @@ import { type Classification, type ProbeAttempt, type ParsedUrl, parseUrl, class
 import i18n from "./i18n/config"
 import { toBase64Utf8 } from "./headers"
 import { fetch as expoFetch } from "expo/fetch"
-import { fetchHeadersOnly, setGuardedFetchImpl } from "./guarded-fetch"
+import { fetchHeadersOnly, setGuardedFetchImpl, withGuardedFetch } from "./guarded-fetch"
 
 setGuardedFetchImpl(expoFetch as never)
 
@@ -69,6 +69,81 @@ async function timedFetch(name: string, target: string, init?: RequestInit, opts
   }
 }
 
+// Version-aware health probe (#…): instead of a single /global/health hit
+// (which on a v2 SPA-falls-through to 200 HTML and used to read as "works"
+// while every real request then failed), classify the server with the same
+// route order the connect path uses. `ok` means the server was recognized as
+// a v1 or v2 endpoint we can talk to — a real success, not a SPA answer. The
+// base keeps the user's full address (including a /mobile-style path prefix),
+// so the probe hits the same routes the app's requests do instead of the
+// reverse proxy's root (which answers 200 HTML for anything).
+async function probeServerHealth(base: string, headers: Record<string, string>): Promise<ProbeAttempt> {
+  const start = Date.now()
+  // One probe: status + content-type, never the body (the classifier keys
+  // off those; version is optional). Cancel the body so it is not read.
+  const probe = async (path: string): Promise<{ status: number; contentType: string }> => {
+    const target = `${base}${path}`
+    return withGuardedFetch(target, { headers }, PROBE_TIMEOUT_MS, async (response) => {
+      const status = response.status
+      const contentType = response.headers?.get("content-type") ?? ""
+      await response.body?.cancel?.().catch(() => {})
+      return { status, contentType }
+    })
+  }
+  const ok = (status: number): ProbeAttempt => ({
+    name: "health",
+    target: base,
+    ok: true,
+    status,
+    durationMs: Date.now() - start,
+  })
+  const authFailed = (status: number): ProbeAttempt => ({
+    name: "health",
+    target: base,
+    ok: false,
+    status,
+    durationMs: Date.now() - start,
+    error: `HTTP ${status}`,
+  })
+  const isJson = (p: { status: number; contentType: string }) => p.contentType.includes("application/json") && p.status < 300
+  try {
+    // Same route order as the connect-path classifier (api-detect), but a
+    // 401/403 here is an authentication problem for the user to fix, not a
+    // v1 signature — surface it so classify() reports auth-failed instead of
+    // "connection works". Without this the diagnostic could read "OK" while
+    // the password is wrong (the exact lie AGE-107 removed for v1 health).
+    const info = await probe("/api/info")
+    if (info.status === 401 || info.status === 403) return authFailed(info.status)
+    if (isJson(info)) return ok(info.status)
+    const health = await probe("/global/health")
+    if (health.status === 401 || health.status === 403) return authFailed(health.status)
+    if (isJson(health)) return ok(health.status)
+    const apiHealth = await probe("/api/health")
+    if (apiHealth.status === 401 || apiHealth.status === 403) return authFailed(apiHealth.status)
+    if (isJson(apiHealth)) return ok(apiHealth.status)
+    return {
+      name: "health",
+      target: base,
+      ok: false,
+      durationMs: Date.now() - start,
+      error: "Unsupported server: no recognized health route",
+    }
+  } catch (error) {
+    // A network error (unreachable, DNS, timeout) must not escape: the
+    // diagnostic's job is to classify the failure, not crash. Shape it like
+    // timedFetch so classify() sees a normal failed attempt.
+    const err = error as { name?: string; message?: string }
+    const timedOut = err?.name === "AbortError" || /timed out/i.test(err?.message ?? "")
+    return {
+      name: "health",
+      target: base,
+      ok: false,
+      durationMs: Date.now() - start,
+      error: timedOut ? `timeout after ${PROBE_TIMEOUT_MS}ms` : err?.message ?? String(error),
+    }
+  }
+}
+
 export async function probeConnection(
   url: string,
   auth?: { username: string; password: string },
@@ -88,9 +163,15 @@ export async function probeConnection(
   let internet: ProbeAttempt
 
   if (parsed.valid) {
-    const base = `${parsed.scheme}://${parsed.host}:${parsed.port}`
+    // Keep the user's full address (including a /mobile-style path prefix):
+    // the probes must hit the same routes the app's requests do, not the
+    // proxy root, which answers 200 HTML for anything and made the old
+    // single /global/health probe read as "works" while the app failed.
+    // Strip query/hash and surrounding whitespace so a pasted address with
+    // extra characters never corrupts the probe target.
+    const base = url.trim().replace(/[?#].*$/, "").replace(/\/+$/, "")
     ;[health, root, internet] = await Promise.all([
-      timedFetch("health", `${base}/global/health`, { headers }),
+      probeServerHealth(base, headers),
       timedFetch("server-root", `${base}/`, { headers }, { requireOk: false }),
       timedFetch("internet", INTERNET_CHECK_URL),
     ])

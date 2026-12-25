@@ -171,14 +171,26 @@ async function resolveApi(
   baseUrl?: string,
   force = false,
 ): Promise<{ api?: ServerApi; resolved: boolean }> {
-  if (connection.api && !force) return { api: connection.api, resolved: false }
+  if (connection.api && !force) {
+    // A v2 record is authoritative — reuse it without probing. A v1 record
+    // may be stale after the server crossed the v1/v2 boundary (same URL,
+    // same credentials, new backend); reusing it would send every request
+    // down the wrong route set. Re-probe v1 records here so a v1→v2 upgrade
+    // heals on the next connect instead of forcing a delete-and-re-add.
+    if (connection.api === "v2") return { api: "v2", resolved: false }
+  }
   try {
     const identity = await probeServer({ baseUrl: baseUrl ?? connection.url, directory: connection.directory, auth })
     connection.api = identity.api
     connection.serverVersion = identity.version
     return { api: identity.api, resolved: true }
   } catch {
-    return { api: undefined, resolved: false }
+    // A probe that cannot classify is not proof the recorded transport is
+    // wrong. Keep the recorded answer: a v1 record stays v1 (falling back to
+    // v2 here would send a real v1 server down the v2 route set on a blip),
+    // and an unclassified connection with no record still falls back to v2
+    // (api stays undefined), preserving the previous behaviour.
+    return { api: connection.api, resolved: false }
   }
 }
 
@@ -951,7 +963,13 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       if (!current || current.url !== active.url || current.directory !== active.directory) return
       const prevApi = current.api
       const { api, resolved } = await resolveApi(current, auth, baseUrl, true)
-      if (!api) return
+      // Only republish when the probe actually classified the server. A probe
+      // that failed (server down, blip) must keep the current client — the
+      // reconnect backoff continues as usual (see the catch below). Guarding
+      // on `resolved` (not `api`) matters: a recorded v1/v2 answer is truthy
+      // even when the re-probe failed, and republishing on it would churn the
+      // SSE stream during an outage for no transport improvement.
+      if (!resolved) return
       if (get().activeConnection?.id !== active.id) return
       const built = buildClient(baseUrl, current.directory, auth, api)
       // Publish first (SSE starts off the client reference), metadata lands

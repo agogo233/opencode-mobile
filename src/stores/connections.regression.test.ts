@@ -123,13 +123,16 @@ test("the active tailscale client is rebuilt when the node comes back", () => {
   assert.match(src, /ts\.phase !== "connected" \|\| prev\.phase === "connected"/)
 })
 
-test("resolveApi can force a re-probe past the recorded answer", () => {
-  // A stale recorded api (server upgraded across the v1/v2 boundary) must be
-  // replaceable: the force flag bypasses the cached answer.
+test("resolveApi reuses a v2 record but re-probes a v1 record (v1→v2 upgrade heals)", () => {
+  // A stale v1 record (server upgraded across the v1/v2 boundary) must be
+  // re-probed so the next connect picks v2, while a v2 record is authoritative
+  // and reused without a probe (zero cost on the common path).
   const start = src.indexOf("async function resolveApi")
   const block = src.slice(start, src.indexOf("function fetchMetadataBehind", start))
   assert.match(block, /force = false/)
-  assert.match(block, /if \(connection\.api && !force\) return \{ api: connection\.api, resolved: false \}/)
+  assert.match(block, /if \(connection\.api === "v2"\) return \{ api: "v2", resolved: false \}/, "a v2 record is authoritative — reuse without probing")
+  assert.match(block, /probeServer\(/, "a v1 record (or no record) is re-probed")
+  assert.match(block, /return \{ api: connection\.api, resolved: false \}/, "an unclassifiable probe keeps the recorded transport instead of falling back to v2")
 })
 
 test("reprobeActiveClient re-detects the transport and republishes the client", () => {
@@ -137,7 +140,7 @@ test("reprobeActiveClient re-detects the transport and republishes the client", 
   assert.ok(start > 0, "the store must expose reprobeActiveClient")
   const block = src.slice(start, src.indexOf("useTailscale.subscribe", start))
   assert.match(block, /resolveApi\(current, auth, baseUrl, true\)/, "the re-probe must ignore the recorded api")
-  assert.match(block, /if \(!api\) return/, "an unclassifiable server keeps the current client")
+  assert.match(block, /if \(!resolved\) return/, "an unclassifiable probe keeps the current client (guard on resolved, not the recorded api)")
   assert.match(block, /set\(\{ client: built\.client, clientBase: built\.base, currentProject: null, serverHome: null \}\)/, "republishing the client reconnects SSE via the layout effect")
   assert.match(block, /current\.api !== prevApi/, "only a CHANGED transport is persisted")
 })

@@ -103,7 +103,7 @@ test("probeConnection with non-ASCII credentials completes and sends a UTF-8 Bas
   const expected = `Basic ${Buffer.from(`${auth.username}:${auth.password}`, "utf8").toString("base64")}`
   const report = await probeConnection(`http://127.0.0.1:${port}`, auth)
   assert.equal(report.attempts.find((a) => a.name === "health")?.ok, true)
-  assert.equal(seenAuth["/global/health"], expected)
+  assert.equal(seenAuth["/api/info"], expected)
   assert.equal(seenAuth["/"], expected)
 })
 
@@ -112,5 +112,35 @@ test("probeConnection with ASCII credentials sends the exact header plain btoa w
   const expected = `Basic ${btoa("alice:s3cret")}`
   const report = await probeConnection(`http://127.0.0.1:${port}`, auth)
   assert.equal(report.attempts.find((a) => a.name === "health")?.ok, true)
-  assert.equal(seenAuth["/global/health"], expected)
+  assert.equal(seenAuth["/api/info"], expected)
+})
+
+test("probeConnection keeps a /mobile-style path prefix on the health probe", async () => {
+  // A connection URL with a path prefix (e.g. an OpenCodeUI reverse proxy at
+  // /mobile) must be preserved on the health probe — dropping it hit the
+  // proxy root, which answers 200 HTML for anything and misread as "works".
+  const auth = { username: "alice", password: "s3cret" }
+  const expected = `Basic ${btoa("alice:s3cret")}`
+  const report = await probeConnection(`http://127.0.0.1:${port}/mobile`, auth)
+  assert.equal(report.attempts.find((a) => a.name === "health")?.ok, true)
+  assert.equal(seenAuth["/mobile/api/info"], expected, "the health probe must target /mobile/api/info, not /api/info")
+})
+
+test("probeConnection reports auth-failed when the health probe answers 401", async () => {
+  // A 401/403 is an authentication problem for the user to fix, not a v1
+  // signature — the version-aware probe must surface it so classify() does
+  // not read "connection works" while the password is wrong.
+  const authServer = http.createServer((_req, res) => {
+    res.writeHead(401)
+    res.end()
+  })
+  await new Promise<void>((resolve) => authServer.listen(0, "127.0.0.1", resolve))
+  const authPort = (authServer.address() as { port: number }).port
+  try {
+    const report = await probeConnection(`http://127.0.0.1:${authPort}`, { username: "alice", password: "wrong" })
+    assert.equal(report.classification, "auth-failed")
+    assert.equal(report.attempts.find((a) => a.name === "health")?.ok, false)
+  } finally {
+    await new Promise<void>((resolve) => authServer.close(() => resolve()))
+  }
 })
