@@ -15,6 +15,7 @@ import i18n from "../lib/i18n/config"
 import { AppState } from "react-native"
 import * as Network from "expo-network"
 import { mergePendingPermissions, pendingPermissionsSame, normalizePendingPermission, normalizePermissionEvent, type PendingPermission } from "../lib/permissions"
+import { pendingQuestionsSame, type PendingQuestion } from "../lib/questions"
 import {
   createOversizeResync,
   SSE_DIAL_TIMEOUT_MS,
@@ -185,9 +186,7 @@ export async function refreshPending(client: Client, sessionID: string) {
       const nextPerms = mergePendingPermissions([], sessionPerms)
       const prevQuestions = state.questions[sessionID] || []
       const permsSame = pendingPermissionsSame(prevPerms, nextPerms)
-      const questionsSame =
-        prevQuestions.length === sessionQuestions.length &&
-        prevQuestions.every((q, i) => JSON.stringify(q) === JSON.stringify(sessionQuestions[i]))
+      const questionsSame = pendingQuestionsSame(prevQuestions, sessionQuestions as PendingQuestion[])
       if (permsSame && questionsSame) return state
       return {
         permissions: { ...state.permissions, [sessionID]: permsSame ? prevPerms : nextPerms },
