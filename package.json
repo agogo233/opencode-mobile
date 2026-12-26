@@ -10,7 +10,8 @@
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
     "check:versions": "node scripts/check-version-parity.mjs",
-    "test": "node --test --experimental-test-module-mocks 'src/**/*.test.ts' 'scripts/*.test.mjs' 'plugins/*.test.js'"
+    "test": "node --test --experimental-test-module-mocks 'src/**/*.test.ts' 'scripts/*.test.mjs' 'plugins/*.test.js'",
+    "bench": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/perf-bench.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",

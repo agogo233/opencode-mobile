@@ -85,6 +85,9 @@ jobs:
       - name: Typecheck & unit tests
         run: npm run check:versions && npm run typecheck && npm test
 
+      - name: Performance benchmarks
+        run: npm run bench
+
       - name: Purge stale generated sources
         # The Gradle cache (restore-keys prefix fallback) can restore a
         # generated autolinking tree from a previous package id. Gradle then
