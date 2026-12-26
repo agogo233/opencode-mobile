@@ -183,11 +183,14 @@ export function summarizeActivity(parts: readonly ActivityPartLike[]): ActivityS
 }
 
 /**
- * Expanded-state tool-card selection for a completed message (AC4c, #345):
- * non-failed cards mount in batches of `batchSize` per window, but every
- * failed card always mounts — expanding a group must never hide a failure
- * behind "Show more", because the expanded state drops the standalone
- * error blocks and relies on each failed card's own banner. Part order is
+ * Tool-card selection for an expanded group and the direct live path
+ * (AC4c, #345, phase 2): non-failed cards mount in batches of `batchSize`
+ * per window, but every failed card always mounts — expanding a group must
+ * never hide a failure behind "Show more", because the expanded state drops
+ * the standalone error blocks and relies on each failed card's own banner.
+ * A live message additionally mounts its newest card past the first
+ * window (`includeLast`), so the tail the user is watching stays visible
+ * while the rest of an unbounded run stays windowed. Part order is
  * preserved; `hiddenCount` counts only the non-failed cards still behind
  * the window (the "Show more" remainder).
  */
@@ -195,12 +198,15 @@ export function visibleToolCards<T extends ActivityPartLike>(
   toolParts: readonly T[],
   windows: number,
   batchSize: number,
+  includeLast = false,
 ): { visible: T[]; hiddenCount: number } {
   const budget = batchSize * windows
   const visible: T[] = []
   let shown = 0
   let hiddenCount = 0
-  for (const part of toolParts) {
+  const lastIndex = toolParts.length - 1
+  for (let i = 0; i < toolParts.length; i++) {
+    const part = toolParts[i]
     if (part.state?.status === "error") {
       visible.push(part)
       continue
@@ -208,6 +214,13 @@ export function visibleToolCards<T extends ActivityPartLike>(
     if (shown < budget) {
       visible.push(part)
       shown++
+      continue
+    }
+    // Live tail (phase 2): a streaming message's newest card is the one the
+    // user is watching, so it mounts even past the first-window budget —
+    // bounded by exactly one extra card, never the whole tail.
+    if (includeLast && i === lastIndex) {
+      visible.push(part)
       continue
     }
     hiddenCount++

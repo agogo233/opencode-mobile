@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react"
+import { memo, useState, useCallback } from "react"
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Platform } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
@@ -439,7 +439,11 @@ interface Props {
   couldntLoad?: boolean
 }
 
-export function ToolCallCard({ tool, isDark, onLoadFull, couldntLoad }: Props) {
+// Memo bail-out (phase 2): the store replaces a changed part with a new
+// object reference, so reference equality on `tool` is a complete change
+// check; siblings keep their references while one message streams.
+export const ToolCallCard = memo(
+function ToolCallCard({ tool, isDark, onLoadFull, couldntLoad }: Props) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const icon = (tool.tool && TOOL_ICONS[tool.tool]) || "extension-puzzle-outline"
@@ -532,7 +536,13 @@ export function ToolCallCard({ tool, isDark, onLoadFull, couldntLoad }: Props) {
       )}
     </TouchableOpacity>
   )
-}
+},
+(prev, next) =>
+  prev.tool === next.tool &&
+  prev.isDark === next.isDark &&
+  prev.onLoadFull === next.onLoadFull &&
+  prev.couldntLoad === next.couldntLoad,
+)
 
 const s = StyleSheet.create({
   card: {

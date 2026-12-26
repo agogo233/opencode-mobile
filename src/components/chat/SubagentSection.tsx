@@ -8,7 +8,7 @@
 // from the SSE sessionStatus map + sessionErrors record (see
 // src/lib/session-children.ts). A load failure never blocks the screen — the
 // section shows its own error + retry.
-import { useCallback, useState } from "react"
+import { memo, useCallback, useState } from "react"
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native"
 import { useFocusEffect } from "expo-router"
 import { Ionicons } from "@expo/vector-icons"
@@ -18,6 +18,7 @@ import type { Session } from "../../lib/sdk"
 import { deriveChildStatus, summarizeChildren, type ChildStatus } from "../../lib/session-children"
 import { useSessions } from "../../stores/sessions"
 import { useEvents } from "../../stores/events"
+import { useShallow } from "zustand/react/shallow"
 
 // Pill colours match statusColor in ToolCallCard.tsx (completed green, error
 // red, running amber, default grey) so the section speaks the transcript's
@@ -62,13 +63,18 @@ function statusLabel(status: ChildStatus, t: Translate): string {
 
 interface RowProps {
   child: Session
-  status: ChildStatus
-  error?: string
   isDark: boolean
 }
 
-function SubagentRow({ child, status, error, isDark }: RowProps) {
+// Row-level status subscription (phase 2): each row derives its own
+// status/error from the events store, so a status event for an unrelated
+// session never re-renders this section's rows. Memoized so a same-parent
+// sibling's status change (which re-renders the section via the summary)
+// does not re-render this row's tree.
+const SubagentRow = memo(function SubagentRow({ child, isDark }: RowProps) {
   const { t } = useTranslation()
+  const status = useEvents((s) => deriveChildStatus(child, s.sessionStatus, s.sessionErrors))
+  const error = useEvents((s) => s.sessionErrors[child.id])
   const agentLine = child.agent ? child.agent : null
   const modelLine = child.model ? `${child.model.providerID}/${child.model.modelID}` : null
   const secondLine = [agentLine, modelLine, formatTime(child.time?.created ?? 0, t)]
@@ -96,7 +102,7 @@ function SubagentRow({ child, status, error, isDark }: RowProps) {
       </View>
     </View>
   )
-}
+}, (prev, next) => prev.child === next.child && prev.isDark === next.isDark)
 
 const EMPTY_CHILDREN: Session[] = []
 
@@ -104,13 +110,18 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [windows, setWindows] = useState(1)
-  const childrenByParent = useSessions((state) => state.childrenByParent)
-  const children = childrenByParent[parentId] ?? EMPTY_CHILDREN
-  const childrenLoading = useSessions((state) => state.childrenLoading)
-  const childrenError = useSessions((state) => state.childrenError)
+  // Per-parent subscriptions (phase 2): another parent's children,
+  // loading or error state never wakes this section.
+  const children = useSessions((state) => state.childrenByParent[parentId] ?? EMPTY_CHILDREN)
+  const childrenLoading = useSessions((state) => !!state.childrenLoading[parentId])
+  const childrenError = useSessions((state) => state.childrenError[parentId] || null)
   const loadChildren = useSessions((state) => state.loadChildren)
-  const sessionStatus = useEvents((state) => state.sessionStatus)
-  const sessionErrors = useEvents((state) => state.sessionErrors)
+  // Header summary via a shallow-compared selector: the counts are
+  // primitives, so unrelated sessions' status events leave the summary
+  // reference-equal and this section untouched.
+  const summary = useEvents(
+    useShallow((s) => summarizeChildren(children, s.sessionStatus, s.sessionErrors)),
+  )
 
   useFocusEffect(
     useCallback(() => {
@@ -123,7 +134,6 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
   )
 
   if (!parentId) return null
-  const summary = summarizeChildren(children, sessionStatus, sessionErrors)
   const dotColor = summary.worst === "none" ? null : WORST_DOT_COLORS[summary.worst]
   const detailParts: string[] = []
   if (summary.running > 0) detailParts.push(`${summary.running} ${t("chat.subagents.running")}`)
@@ -179,13 +189,7 @@ export function SubagentSection({ parentId, isDark }: { parentId: string; isDark
                 server-controlled; rows mount in windows instead of all at
                 once on expand. */}
             {children.slice(0, MAX_INITIAL_LIST_ITEMS * windows).map((child) => (
-              <SubagentRow
-                key={child.id}
-                child={child}
-                status={deriveChildStatus(child, sessionStatus, sessionErrors)}
-                error={sessionErrors[child.id]}
-                isDark={isDark}
-              />
+              <SubagentRow key={child.id} child={child} isDark={isDark} />
             ))}
             {children.length > MAX_INITIAL_LIST_ITEMS * windows && (
               <TouchableOpacity

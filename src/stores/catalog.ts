@@ -47,10 +47,14 @@ interface CatalogState {
   cycleAgent: (direction?: 1 | -1) => void
 }
 
-// Single in-flight guard, keyed by directory: concurrent load() calls for the
-// SAME target (app start, tab screen, session-screen fallback) share one
-// request round instead of triple-firing; a load for a different directory
-// still runs in parallel so project switches re-fetch promptly.
+// Single in-flight guard, keyed by directory + connection identity:
+// concurrent load() calls for the SAME target (app start, tab screen,
+// session-screen fallback) share one request round instead of
+// triple-firing. The identity half matters when the active connection
+// switches mid-flight: joining the old connection's request would await
+// (and then publish) the previous server's catalog. A load for a
+// different directory or connection still runs in parallel so project
+// switches re-fetch promptly.
 let loadInflight: Promise<void> | null = null
 let loadInflightKey = ""
 // Directory key -> connection identity that the data was fetched against.
@@ -74,6 +78,17 @@ async function fetchCatalog<T>(fetch: () => Promise<T>): Promise<{ ok: boolean; 
   }
 }
 
+// The wire-target identity a catalog depends on (server URL, credential
+// identity, recorded API flavor). Shared by the cache slot and the
+// in-flight guard so both key on exactly the same thing.
+function catalogIdentity(
+  active: { id: string; url: string; directory?: string; username?: string; api?: string } | null | undefined,
+): string {
+  return active
+    ? `${active.id}:${active.url}:${active.directory ?? ""}:${active.username ?? ""}:${active.api ?? ""}`
+    : ""
+}
+
 export const useCatalog = create<CatalogState>((set, get) => ({
   agents: [],
   commands: [],
@@ -95,12 +110,11 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     // instead of re-fetching 3 payloads. Trade-off: a server-side catalog
     // change (new model/proxy) needs a re-enter or a pull-to-refresh to show
     // up; acceptable, since the catalog only feeds the composer pickers.
-    const identity = active
-      ? `${active.id}:${active.url}:${active.directory ?? ""}:${active.username ?? ""}:${active.api ?? ""}`
-      : ""
+    const identity = catalogIdentity(active)
     if (identity && cachedAs.get(key) === identity) return
+    const flightKey = `${identity}\n${key}`
     const inflight = loadInflight
-    if (inflight && loadInflightKey === key) return inflight
+    if (inflight && loadInflightKey === flightKey) return inflight
     const next = (async () => {
       const client = directory
         ? (connState.clientForDirectory(directory) ?? connState.client)
@@ -117,6 +131,12 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       // the cache slot unset so the next load() retries. A partial success
       // would mix a stale agents list with a fresh providers one.
       if (!agentsR.ok || !commandsR.ok || !providersR.ok) return
+
+      // The connection may have switched while the fetches were in flight;
+      // publishing the previous server's catalog (and caching it under the
+      // new identity's directory key) would cross-wire the pickers. Drop
+      // the round instead — the new connection's own load() is running.
+      if (catalogIdentity(useConnections.getState().activeConnection) !== identity) return
 
       const agents = Array.isArray(agentsR.value) ? agentsR.value : []
       const commands = Array.isArray(commandsR.value) ? commandsR.value : []
@@ -181,7 +201,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       cachedAs.set(key, identity)
     })()
     loadInflight = next
-    loadInflightKey = key
+    loadInflightKey = flightKey
     try {
       await next
     } finally {

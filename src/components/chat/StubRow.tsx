@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native"
 import { useTranslation } from "react-i18next"
 import type { Part } from "../../lib/sdk"
@@ -8,7 +9,7 @@ import { formatSize } from "../../lib/part-caps"
 // couldn't-load note after a failed hydration. Shared by MessageBubble
 // (direct rendering) and ActivityGroup (grouped rendering, #320) so a
 // stub part keeps its hydration affordance in every display mode.
-export function StubRow({
+export const StubRow = memo(function StubRow({
   part,
   isDark,
   onLoad,
@@ -43,7 +44,11 @@ export function StubRow({
       )}
     </View>
   )
-}
+}, (prev, next) =>
+  prev.part === next.part &&
+  prev.isDark === next.isDark &&
+  prev.onLoad === next.onLoad &&
+  prev.couldntLoad === next.couldntLoad)
 
 const s = StyleSheet.create({
   stubRow: {

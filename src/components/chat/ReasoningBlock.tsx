@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { memo, useEffect, useState } from "react"
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
@@ -21,7 +21,8 @@ interface Props {
 
 const STEP = 32 * 1024
 
-export function ReasoningBlock({ text, isDark, truncated, partID, onLoadFull, couldntLoad }: Props) {
+export const ReasoningBlock = memo(
+function ReasoningBlock({ text, isDark, truncated, partID, onLoadFull, couldntLoad }: Props) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [visible, setVisible] = useState(STEP)
@@ -109,7 +110,15 @@ export function ReasoningBlock({ text, isDark, truncated, partID, onLoadFull, co
       )}
     </View>
   )
-}
+},
+(prev, next) =>
+  prev.text === next.text &&
+  prev.isDark === next.isDark &&
+  prev.truncated === next.truncated &&
+  prev.partID === next.partID &&
+  prev.onLoadFull === next.onLoadFull &&
+  prev.couldntLoad === next.couldntLoad,
+)
 
 const s = StyleSheet.create({
   block: {

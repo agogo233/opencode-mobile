@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from "react-native"
 import { wideTextSelection } from "../../lib/scroll-config"
 import { chunkText, MAX_INITIAL_DIFF_ROWS } from "../../lib/text-bounds"
@@ -12,9 +12,10 @@ interface Props {
   isDark: boolean
 }
 
-export function DiffView({ before, after, isDark }: Props) {
+export const DiffView = memo(
+function DiffView({ before, after, isDark }: Props) {
   const [windows, setWindows] = useState(1)
-  const lines = computeDiff(before, after)
+  const lines = useMemo(() => computeDiff(before, after), [before, after])
   const sel = wideTextSelection(Platform.OS)
 
   if (lines.length === 0) return null
@@ -29,8 +30,12 @@ export function DiffView({ before, after, isDark }: Props) {
   // MAX_INITIAL_DIFF_ROWS — expanding a tool card used to mount up to 600
   // lines × chunks (~1,800 views) in one commit. Each "Show more" tap
   // mounts another window; every row stays reachable.
-  const rows = lines.flatMap((line, idx) =>
-    chunkText(line.text).map((chunk, chunkIdx) => ({ line, idx, chunk, chunkIdx })),
+  const rows = useMemo(
+    () =>
+      lines.flatMap((line, idx) =>
+        chunkText(line.text).map((chunk, chunkIdx) => ({ line, idx, chunk, chunkIdx })),
+      ),
+    [lines],
   )
   const visibleRows = rows.slice(0, MAX_INITIAL_DIFF_ROWS * windows)
   const remaining = rows.length - visibleRows.length
@@ -72,7 +77,9 @@ export function DiffView({ before, after, isDark }: Props) {
       )}
     </View>
   )
-}
+},
+(prev, next) => prev.before === next.before && prev.after === next.after && prev.isDark === next.isDark,
+)
 
 const s = StyleSheet.create({
   container: {

@@ -57,13 +57,19 @@ test("pendingQuestionSame: absent tool on both sides matches", () => {
   assert.ok(pendingQuestionSame(base, base))
 })
 
-test("pendingQuestionSame: matching tool and undefined-vs-false flags match", () => {
+test("pendingQuestionSame: matching tool and flag defaults match by UI semantics", () => {
   const withTool = { ...base, tool: { messageID: "m1", callID: "c1" } }
   assert.ok(pendingQuestionSame(withTool, { ...withTool }))
-  const implicit = base.questions[0] as (typeof base.questions)[number] & { multiple?: boolean }
-  delete implicit.custom
-  const explicit = { ...base, questions: [{ ...base.questions[0], multiple: undefined, custom: false }] }
-  assert.ok(pendingQuestionSame({ ...base, questions: [implicit] }, explicit))
+  // `multiple` omitted defaults to false; `custom` omitted defaults to
+  // allowed (true) — the QuestionPrompt rendering semantics.
+  const implicit = { ...base, questions: [{ question: "Proceed?", header: "Confirm", options: base.questions[0].options }] }
+  const explicit = {
+    ...base,
+    questions: [{ ...base.questions[0], multiple: false, custom: true }],
+  }
+  assert.ok(pendingQuestionSame(implicit, explicit))
+  const disallowed = { ...base, questions: [{ ...base.questions[0], custom: false }] }
+  assert.ok(!pendingQuestionSame(implicit, disallowed), "omitted custom must not equal custom:false")
 })
 
 test("pendingQuestionsSame: reference equality short-circuits", () => {

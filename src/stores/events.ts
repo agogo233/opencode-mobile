@@ -763,15 +763,24 @@ export const useEvents = create<EventsState>((set, get) => ({
               useSessions.setState((state) => {
                 // Newer v2 servers send only sessionID, so clean the id from
                 // every parent's child list and drop a deleted parent's key.
-                const childrenByParent: Record<string, Session[]> = {}
+                // Lists that don't contain the id keep their array reference
+                // (phase 2), so unrelated SubagentSections stay untouched.
+                let changedChildren: Record<string, Session[]> | null = null
                 for (const [parentID, list] of Object.entries(state.childrenByParent)) {
-                  if (parentID === deletedID) continue
+                  if (parentID === deletedID) {
+                    if (!changedChildren) changedChildren = { ...state.childrenByParent }
+                    delete changedChildren[parentID]
+                    continue
+                  }
+                  if (!list.some((s) => s.id === deletedID)) continue
+                  if (!changedChildren) changedChildren = { ...state.childrenByParent }
                   const filtered = list.filter((s) => s.id !== deletedID)
-                  if (filtered.length) childrenByParent[parentID] = filtered
+                  if (filtered.length) changedChildren[parentID] = filtered
+                  else delete changedChildren[parentID]
                 }
                 return {
                   sessions: state.sessions.filter((s) => s.id !== deletedID),
-                  childrenByParent,
+                  childrenByParent: changedChildren ?? state.childrenByParent,
                   ...(state.currentSession?.id === deletedID ? { currentSession: null, messages: [], parts: {} } : {}),
                 }
               })

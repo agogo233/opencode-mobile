@@ -92,11 +92,17 @@ function mapChildren(
   let changed = false
   const next: Record<string, Session[]> = {}
   for (const [parentID, list] of Object.entries(childrenByParent)) {
-    next[parentID] = list.map((s) => {
-      if (s.id !== id) return s
-      changed = true
-      return update(s)
-    })
+    // Phase 2: lists that don't contain this child keep their array
+    // reference, so a per-parent selector only wakes for its own parent.
+    const index = list.findIndex((s) => s.id === id)
+    if (index < 0) {
+      next[parentID] = list
+      continue
+    }
+    changed = true
+    const copy = [...list]
+    copy[index] = update(list[index])
+    next[parentID] = copy
   }
   return changed ? next : childrenByParent
 }
@@ -181,10 +187,12 @@ interface SessionsState {
   // Subagent children (#187), keyed by parent session id. Loaded on parent
   // detail focus via loadChildren; live-created children are upserted here by
   // the session.created handler in events.ts, only when the parent's key
-  // already exists. Never part of the root `sessions` list.
+  // already exists. Never part of the root `sessions` list. Loading/error
+  // are per-parent too (phase 2): one parent's failed fetch must not show
+  // its error (or clear another parent's spinner) when sections stack.
   childrenByParent: Record<string, Session[]>
-  childrenLoading: boolean
-  childrenError: string | null
+  childrenLoading: Record<string, boolean>
+  childrenError: Record<string, string>
 
   // Actions
   loadSessions: (fresh?: boolean) => Promise<void>
@@ -423,8 +431,8 @@ export const useSessions = create<SessionsState>((set, get) => ({
   retainedNodes: 0,
   couldntLoad: {},
   childrenByParent: {},
-  childrenLoading: false,
-  childrenError: null,
+  childrenLoading: {},
+  childrenError: {},
 
   loadSessions: async (fresh) => {
     if (isSwitching()) return
@@ -468,25 +476,37 @@ export const useSessions = create<SessionsState>((set, get) => ({
     const connState = useConnections.getState()
     const client = connState.clientForDirectory(undefined) || connState.client
     if (!client) {
-      set({ childrenError: "No active connection" })
+      set((state) => ({
+        childrenError: { ...state.childrenError, [parentID]: "No active connection" },
+        childrenLoading: { ...state.childrenLoading, [parentID]: false },
+      }))
       return
     }
 
     const gen = sessionPoolSeq
     try {
-      set({ childrenLoading: true, childrenError: null })
+      set((state) => ({
+        childrenLoading: { ...state.childrenLoading, [parentID]: true },
+        childrenError: { ...state.childrenError, [parentID]: "" },
+      }))
       const pool = await getSessionPool(client)
       if (gen !== sessionPoolSeq) {
-        set({ childrenLoading: false })
+        set((state) => ({
+          childrenLoading: { ...state.childrenLoading, [parentID]: false },
+        }))
         return
       }
       const children = selectChildren(pool, parentID)
       set((state) => ({
         childrenByParent: { ...state.childrenByParent, [parentID]: children },
-        childrenLoading: false,
+        childrenLoading: { ...state.childrenLoading, [parentID]: false },
+        childrenError: { ...state.childrenError, [parentID]: "" },
       }))
     } catch (error) {
-      set({ childrenError: "Failed to load subagents", childrenLoading: false })
+      set((state) => ({
+        childrenError: { ...state.childrenError, [parentID]: "Failed to load subagents" },
+        childrenLoading: { ...state.childrenLoading, [parentID]: false },
+      }))
     }
   },
 

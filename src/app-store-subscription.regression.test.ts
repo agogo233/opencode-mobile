@@ -14,8 +14,10 @@ import path from "node:path"
 //
 // The session screen must also not re-render on every streamed token through a
 // per-commit identity churn of droppedParts/couldntLoad: those records are
-// rebuilt on every merge, so a bare subscription defeats the row-level parts
-// design (#262). useShallow keeps the identity stable while content is equal.
+// rebuilt on every merge, so any screen-level subscription (even shallow)
+// defeats the row-level parts design (#262). Phase 2 moved selection into
+// each bubble (useBubbleDroppedCount / useBubbleCouldntLoad in
+// MessageBubble), so only the owning row wakes.
 //
 // Same style as the other regression tests in this repo: node --test cannot
 // render React Native, so the markers are asserted on the sources.
@@ -51,26 +53,19 @@ test("mounted-under-session screens do not use a whole-store useConnections()", 
 
 test("the session screen does not subscribe to per-commit record identity", () => {
   const screen = read("../app/session/[id].tsx")
-  assert.match(
+  assert.doesNotMatch(
     screen,
-    /useSessions\(useShallow\(\(s\) => s\.droppedParts\)\)/,
-    "droppedParts must be shallow-compared so a content-equal record does not re-render the screen",
-  )
-  assert.match(
-    screen,
-    /useSessions\(useShallow\(\(s\) => s\.couldntLoad\)\)/,
-    "couldntLoad must be shallow-compared for the same reason",
+    /useSessions\([^)]*s\.droppedParts/,
+    "the screen must not subscribe to droppedParts at any granularity — the bubble selects its own count",
   )
   assert.doesNotMatch(
     screen,
-    /useSessions\(\(s\) => s\.droppedParts\)/,
-    "a bare s.droppedParts subscription re-renders the screen on every streamed token",
+    /useSessions\([^)]*s\.couldntLoad/,
+    "the screen must not subscribe to couldntLoad at any granularity — the bubble selects its own subset",
   )
-  assert.doesNotMatch(
-    screen,
-    /useSessions\(\(s\) => s\.couldntLoad\)/,
-    "a bare s.couldntLoad subscription re-renders the screen on every commit",
-  )
+  const bubble = read("../src/components/chat/MessageBubble.tsx")
+  assert.match(bubble, /s\.droppedParts\[messageID\]/, "the bubble owns its dropped-count selector")
+  assert.match(bubble, /pickCouldntLoad\(s\.couldntLoad, messageID, parts\)/, "the bubble owns its couldn't-load subset")
 })
 
 test("SessionInfo gates its stats scan on visibility inside the memo", () => {

@@ -58,3 +58,31 @@ test("the markdown re-parse stays windowed, not per-token", () => {
     "the streamed text must feed the chunker through the throttle",
   )
 })
+
+test("tool/activity/reasoning/diff/stub surfaces are memoized with reference comparators", () => {
+  for (const rel of ["ToolCallCard.tsx", "ActivityGroup.tsx", "ReasoningBlock.tsx", "DiffView.tsx", "StubRow.tsx"]) {
+    const src = read(rel)
+    assert.match(src, /export const \w+ = memo\(/, `${rel} must export a memo component`)
+  }
+  const card = read("ToolCallCard.tsx")
+  assert.match(card, /prev\.tool === next\.tool/, "tool cards bail on unchanged part references")
+  const group = read("ActivityGroup.tsx")
+  assert.match(group, /prev\.toolParts === next\.toolParts/, "activity groups bail on unchanged part arrays")
+})
+
+test("the bubble memoizes derived arrays and load callbacks", () => {
+  const bubble = read("MessageBubble.tsx")
+  assert.match(bubble, /const toolParts = useMemo\(/, "derived tool parts must keep a stable reference")
+  assert.match(bubble, /const loadFull = useMemo\(/, "load-full callback must be stable per message")
+  assert.match(bubble, /const loadPart = useMemo\(/, "load-part callback must be stable per message")
+  assert.match(bubble, /const toggleActivity = useCallback\(/, "activity toggle must be stable per message")
+  assert.doesNotMatch(bubble, /onToggle=\{\(\) => onToggleActivity/, "an inline toggle defeats the group memo")
+})
+
+test("live tool cards are windowed with the newest card mounted", () => {
+  const bubble = read("MessageBubble.tsx")
+  assert.match(bubble, /visibleToolCards\(toolParts, toolWindows, MAX_INITIAL_TOOL_CARDS, true\)/)
+  const group = read("ActivityGroup.tsx")
+  assert.match(group, /visibleToolCards\(\s*toolParts,\s*toolWindows,\s*MAX_INITIAL_TOOL_CARDS,\s*live,?\s*\)/)
+  assert.doesNotMatch(group, /live\s*\n?\s*\? \{ visible: toolParts/, "live groups must not mount every card")
+})

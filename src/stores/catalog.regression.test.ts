@@ -42,3 +42,14 @@ test("the cache identity excludes lastConnected so switches reuse the catalog", 
   assert.match(catalog, /active\.url/, "the identity must key on the server URL")
   assert.match(catalog, /active\.username \?\? ""/, "the identity must key on the credential identity")
 })
+
+test("the in-flight guard keys on directory + connection identity", () => {
+  assert.match(catalog, /const flightKey = `\$\{identity\}\\n\$\{key\}`/, "flight key must include the connection identity")
+  assert.match(catalog, /loadInflightKey === flightKey/, "only the same directory AND connection may join a flight")
+})
+
+test("a connection switch mid-flight drops the stale catalog round", () => {
+  const guard = catalog.indexOf("catalogIdentity(useConnections.getState().activeConnection) !== identity")
+  const publish = catalog.indexOf("loaded: true")
+  assert.ok(guard > 0 && publish > guard, "the stale-identity guard must sit before the catalog is published")
+})

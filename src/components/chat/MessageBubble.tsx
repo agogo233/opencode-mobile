@@ -1,4 +1,4 @@
-import { memo, useState } from "react"
+import { memo, useCallback, useMemo, useState } from "react"
 import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform, ActivityIndicator } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
@@ -10,11 +10,17 @@ import { isImageMime } from "../../lib/file-mime"
 import type { Message, Part } from "../../lib/sdk"
 import { hasSelectableContent } from "../../lib/message-text"
 import { formatSize } from "../../lib/part-caps"
-import { activityPresentation, summarizeActivity, type ChatDisplayMode } from "../../lib/chat-activity-group"
+import {
+  activityPresentation,
+  summarizeActivity,
+  visibleToolCards,
+  type ChatDisplayMode,
+} from "../../lib/chat-activity-group"
 import { StubRow } from "./StubRow"
 import { formatMessageTimestamp } from "../../lib/message-timestamp"
 import { boundForDisplay, chunkText, MAX_INITIAL_CHUNKS, MAX_INITIAL_TOOL_CARDS } from "../../lib/text-bounds"
 import { useSessions } from "../../stores/sessions"
+import { useShallow } from "zustand/react/shallow"
 
 const SCREEN_WIDTH = Dimensions.get("window").width
 
@@ -55,7 +61,9 @@ interface Props {
   onSelectText?: (messageID: string) => void
   onEdit?: (messageID: string) => void
   // Byte-bound affordances (#331 §2.5): dropped-part count for this
-  // message, hydration actions, and failed-hydration notes.
+  // message, hydration actions, and failed-hydration notes. The count and
+  // the notes are row-level store subscriptions by default (phase 2);
+  // explicit props still win for embedders that hold the values.
   droppedCount?: number
   onLoadFull?: (messageID: string, partID: string) => void
   onLoadPart?: (messageID: string, partID: string) => void
@@ -95,6 +103,46 @@ function useBubbleParts(messageID: string, provided?: Part[]): Part[] {
   return provided ?? subscribed ?? EMPTY_PARTS
 }
 
+// Row-level dropped-count subscription (phase 2): the session screen used
+// to subscribe to the whole droppedParts record and pass each row its
+// count, so any row's change re-rendered every bubble. The bubble now
+// selects only its own count; an explicit prop (embedders) still wins.
+// The hook always runs (same rule as useBubbleParts).
+function useBubbleDroppedCount(messageID: string, provided?: number): number {
+  const subscribed = useSessions((s) => s.droppedParts[messageID])
+  return provided ?? subscribed ?? 0
+}
+
+// Row-level couldn't-load subset (phase 2): same narrowing for the
+// failed-hydration flags. The selector returns only this message's and
+// its parts' flags; useShallow keeps the object reference stable while
+// unrelated parts fail, so sibling bubbles never wake. An explicit prop
+// (embedders) still wins wholesale.
+function pickCouldntLoad(
+  record: Record<string, boolean>,
+  messageID: string,
+  parts: Part[],
+): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  if (record[messageID]) out[messageID] = true
+  for (const part of parts) if (record[part.id]) out[part.id] = true
+  return out
+}
+
+const EMPTY_COULDNT_LOAD: Record<string, boolean> = {}
+
+function useBubbleCouldntLoad(
+  messageID: string,
+  parts: Part[],
+  provided?: Record<string, boolean>,
+): Record<string, boolean> {
+  const subscribed = useSessions(
+    useShallow((s) => pickCouldntLoad(s.couldntLoad, messageID, parts)),
+  )
+  if (provided) return provided
+  return Object.keys(subscribed).length > 0 ? subscribed : EMPTY_COULDNT_LOAD
+}
+
 export const MessageBubble = memo(
 function MessageBubble({
     message,
@@ -104,11 +152,11 @@ function MessageBubble({
     timestampLocale,
     onSelectText,
     onEdit,
-    droppedCount = 0,
+    droppedCount: providedDroppedCount,
     onLoadFull,
     onLoadPart,
     onLoadMessage,
-    couldntLoad,
+    couldntLoad: providedCouldntLoad,
     displayMode = "full",
     activityExpanded = false,
     onToggleActivity,
@@ -118,6 +166,8 @@ function MessageBubble({
     // Row-level parts subscription (perf): the row only wakes when its own
     // parts change, not on every streamed token in the session.
     const parts = useBubbleParts(message.id, providedParts)
+    const droppedCount = useBubbleDroppedCount(message.id, providedDroppedCount)
+    const couldntLoad = useBubbleCouldntLoad(message.id, parts, providedCouldntLoad)
     const timestamp = showTimestamp ? formatMessageTimestamp(message.time.created, timestampLocale) : undefined
     const [toolWindows, setToolWindows] = useState(1)
     const [errorWindows, setErrorWindows] = useState(1)
@@ -128,27 +178,49 @@ function MessageBubble({
 
     // Per-part rendering (#331 §3): each part renders with its own
     // truncation/stub affordance instead of joining text across parts.
-    const textParts = parts.filter((p) => p.type === "text")
-    const reasoningParts = parts.filter((p) => p.type === "reasoning")
-    const toolParts = parts.filter((p) => p.type === "tool")
-    const imageParts = parts.filter((p) => p.type === "file" && isImageMime(p.mime) && !!p.url)
-    const placeholderParts = parts.filter((p) => p.type === "file" && !p.url && !!p.truncated)
+    // Memoized per parts-array identity (phase 2): the arrays handed to
+    // ActivityGroup keep stable references between renders of this
+    // bubble, and the child memo bail-outs can actually engage.
+    const textParts = useMemo(() => parts.filter((p) => p.type === "text"), [parts])
+    const reasoningParts = useMemo(() => parts.filter((p) => p.type === "reasoning"), [parts])
+    const toolParts = useMemo(() => parts.filter((p) => p.type === "tool"), [parts])
+    const imageParts = useMemo(
+      () => parts.filter((p) => p.type === "file" && isImageMime(p.mime) && !!p.url),
+      [parts],
+    )
+    const placeholderParts = useMemo(
+      () => parts.filter((p) => p.type === "file" && !p.url && !!p.truncated),
+      [parts],
+    )
     // Bounded mount batch (issue #345): tool-part count per message is
     // unbounded (a long agent run carries hundreds), and every card mounted
     // in one commit. Completed messages mount MAX_INITIAL_TOOL_CARDS
-    // initially; each "Show more" tap mounts another window.
-    const visibleTools = live ? toolParts : toolParts.slice(0, MAX_INITIAL_TOOL_CARDS * toolWindows)
+    // initially; each "Show more" tap mounts another window. Live messages
+    // window the same way (phase 2) with the newest card kept mounted.
+    const visibleTools = live
+      ? visibleToolCards(toolParts, toolWindows, MAX_INITIAL_TOOL_CARDS, true).visible
+      : toolParts.slice(0, MAX_INITIAL_TOOL_CARDS * toolWindows)
     // Chat display mode (issue #320): how this message's activity renders.
     // "direct" is the pre-#320 layout below (reasoning block above the text,
     // one card per tool) — Full mode always takes it, Compact takes it for
     // 1-2 activity parts. "group"/"chip" fold reasoning + tools into an
     // ActivityGroup below the text. User messages never group.
-    const presentation = isUser ? "direct" : activityPresentation(displayMode, summarizeActivity(parts).count)
-    const reasoning = reasoningParts.map((p) => p.text ?? "").join("")
+    const presentation = useMemo(
+      () => (isUser ? "direct" : activityPresentation(displayMode, summarizeActivity(parts).count)),
+      [isUser, displayMode, parts],
+    )
+    const reasoning = useMemo(() => reasoningParts.map((p) => p.text ?? "").join(""), [reasoningParts])
     const grouped = presentation === "group" || presentation === "chip"
 
-    const loadFull = onLoadFull ? (partID: string) => onLoadFull(message.id, partID) : undefined
-    const loadPart = onLoadPart ? (partID: string) => onLoadPart(message.id, partID) : undefined
+    const loadFull = useMemo(
+      () => (onLoadFull ? (partID: string) => onLoadFull(message.id, partID) : undefined),
+      [onLoadFull, message.id],
+    )
+    const loadPart = useMemo(
+      () => (onLoadPart ? (partID: string) => onLoadPart(message.id, partID) : undefined),
+      [onLoadPart, message.id],
+    )
+    const toggleActivity = useCallback(() => onToggleActivity?.(message.id), [onToggleActivity, message.id])
 
     return (
       <View
@@ -351,7 +423,7 @@ function MessageBubble({
             isDark={isDark}
             variant={presentation === "chip" ? "chip" : "group"}
             expanded={activityExpanded}
-            onToggle={() => onToggleActivity?.(message.id)}
+            onToggle={toggleActivity}
             live={live}
             onLoadFull={loadFull}
             onLoadPart={loadPart}

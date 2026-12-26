@@ -215,6 +215,22 @@ test("AC4c/#345: non-failed cards stay batch-bounded and failures do not consume
   assert.equal(early.hiddenCount, 0)
 })
 
+test("live windows include the newest card past the first batch", () => {
+  const ok = (n: number): ActivityPartLike => ({
+    type: "tool",
+    tool: "read",
+    state: { status: "completed", title: `tool ${n}` },
+  })
+  const parts = Array.from({ length: 25 }, (_, i) => ok(i + 1))
+
+  const { visible, hiddenCount } = visibleToolCards(parts, 1, 20, true)
+  const titles = visible.map((p) => p.state?.title)
+  assert.equal(visible.length, 21)
+  assert.equal(hiddenCount, 4)
+  assert.equal(titles[20], "tool 25", "the live tail card stays mounted and in order")
+  assert.ok(!titles.includes("tool 21"), "only the newest card is pulled in, not the whole tail")
+})
+
 test("AC5: thresholds per mode", () => {
   assert.equal(activityPresentation("full", 0), "none")
   assert.equal(activityPresentation("full", 1), "direct")

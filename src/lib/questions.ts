@@ -23,7 +23,12 @@ export function pendingQuestionSame(a: PendingQuestion, b: PendingQuestion): boo
   return a.questions.every((qa, i) => {
     const qb = b.questions[i]
     if (qa.question !== qb.question || qa.header !== qb.header) return false
-    if (!!qa.multiple !== !!qb.multiple || !!qa.custom !== !!qb.custom) return false
+    if (!!qa.multiple !== !!qb.multiple) return false
+    // `custom` defaults to allowed when omitted — QuestionPrompt renders
+    // the custom-answer row unless custom === false. undefined must equal
+    // true here, not false, or a v1 refresh (which omits the flag) would
+    // never reconcile against a v2-shaped stored prompt.
+    if ((qa.custom !== false) !== (qb.custom !== false)) return false
     if (qa.options.length !== qb.options.length) return false
     return qa.options.every((oa, j) => oa.label === qb.options[j].label && oa.description === qb.options[j].description)
   })

@@ -241,9 +241,7 @@ export default function SessionScreen() {
   const isLoading = storeLoading || !sessionBound
   const loadingMore = useSessions((s) => s.loadingMore)
   const hasMore = useSessions((s) => s.hasMore)
-  const droppedParts = useSessions(useShallow((s) => s.droppedParts))
   const historyLimited = useSessions((s) => s.historyLimited)
-  const couldntLoad = useSessions(useShallow((s) => s.couldntLoad))
   const error = useSessions((s) => s.error)
   const selectSession = useSessions((s) => s.selectSession)
   const sendMessage = useSessions((s) => s.sendMessage)
@@ -1596,17 +1594,15 @@ export default function SessionScreen() {
         timestampLocale={timestampLocale}
         onSelectText={openSelectTextSheet}
         onEdit={startEditFlow}
-        droppedCount={droppedParts[item.message.id] ?? 0}
         onLoadFull={loadFullPart}
         onLoadPart={loadFullPart}
         onLoadMessage={loadWholeMessage}
-        couldntLoad={couldntLoad}
         displayMode={chatDisplayMode}
         activityExpanded={expandedActivity.has(item.message.id)}
         onToggleActivity={toggleActivity}
       />
     ),
-    [isDark, showMessageTimestamps, timestampLocale, openSelectTextSheet, startEditFlow, droppedParts, couldntLoad, loadFullPart, loadWholeMessage, chatDisplayMode, expandedActivity, toggleActivity],
+    [isDark, showMessageTimestamps, timestampLocale, openSelectTextSheet, startEditFlow, loadFullPart, loadWholeMessage, chatDisplayMode, expandedActivity, toggleActivity],
   )
 
   // Stable footer element: identity changes only when the loading state

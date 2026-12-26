@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
@@ -36,7 +36,7 @@ interface Props {
   variant: "group" | "chip"
   expanded: boolean
   onToggle: () => void
-  /** Message still streaming: render tool cards unwindowed, like Full. */
+  /** Message still streaming: keeps the newest card mounted while the rest window. */
   live: boolean
   // Byte-bound hydration affordances (#331 §2.5), threaded from
   // MessageBubble so grouped rendering keeps the same Load-full /
@@ -107,7 +107,10 @@ function ErrorBlock({
   )
 }
 
-export function ActivityGroup({ parts, reasoning, toolParts, isDark, variant, expanded, onToggle, live, reasoningParts, onLoadFull, onLoadPart, couldntLoad }: Props) {
+// Memo bail-out (phase 2): MessageBubble memoizes the part arrays it
+// passes in, so reference equality is a complete change check here too.
+export const ActivityGroup = memo(
+function ActivityGroup({ parts, reasoning, toolParts, isDark, variant, expanded, onToggle, live, reasoningParts, onLoadFull, onLoadPart, couldntLoad }: Props) {
   const { t } = useTranslation()
   const [toolWindows, setToolWindows] = useState(1)
   const summary = useMemo(() => summarizeActivity(parts), [parts])
@@ -180,9 +183,15 @@ export function ActivityGroup({ parts, reasoning, toolParts, isDark, variant, ex
     return `${actionsLabel}${durationPart}`
   })()
 
-  const { visible: visibleTools, hiddenCount: hiddenTools } = live
-    ? { visible: toolParts, hiddenCount: 0 }
-    : visibleToolCards(toolParts, toolWindows, MAX_INITIAL_TOOL_CARDS)
+  // Live messages window like completed ones (phase 2): the newest card
+  // stays mounted via includeLast, failures always mount, and the rest
+  // reveal per "Show more" tap instead of mounting unbounded mid-stream.
+  const { visible: visibleTools, hiddenCount: hiddenTools } = visibleToolCards(
+    toolParts,
+    toolWindows,
+    MAX_INITIAL_TOOL_CARDS,
+    live,
+  )
 
   const header =
     variant === "chip" && !expanded ? (
@@ -302,7 +311,21 @@ export function ActivityGroup({ parts, reasoning, toolParts, isDark, variant, ex
       )}
     </View>
   )
-}
+},
+(prev, next) =>
+  prev.parts === next.parts &&
+  prev.reasoning === next.reasoning &&
+  prev.toolParts === next.toolParts &&
+  prev.reasoningParts === next.reasoningParts &&
+  prev.isDark === next.isDark &&
+  prev.variant === next.variant &&
+  prev.expanded === next.expanded &&
+  prev.onToggle === next.onToggle &&
+  prev.live === next.live &&
+  prev.onLoadFull === next.onLoadFull &&
+  prev.onLoadPart === next.onLoadPart &&
+  prev.couldntLoad === next.couldntLoad,
+)
 
 const s = StyleSheet.create({
   row: {
