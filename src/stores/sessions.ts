@@ -32,6 +32,7 @@ import {
 import { isColdSessionLoad, isLiveEventForSession } from "../lib/session-load-reconcile"
 import { inferActiveSessions } from "./events"
 import { selectChildren } from "../lib/session-children"
+import { normalizeSessions } from "../lib/session-list"
 
 // Helper to convert API response to our internal format
 function parseMessages(response: MessageWithParts[]): {
@@ -81,6 +82,23 @@ function counterFields(counter: RetentionCounter): Pick<SessionsState, "retained
 // whole parts map, which would wake it on every streamed token.
 export function compactionIDsOf(parts: Record<string, Part[]>): string[] {
   return Object.keys(parts).filter((id) => (parts[id] || []).some((p) => p.type === "compaction"))
+}
+
+function mapChildren(
+  childrenByParent: Record<string, Session[]>,
+  id: string,
+  update: (session: Session) => Session,
+): Record<string, Session[]> {
+  let changed = false
+  const next: Record<string, Session[]> = {}
+  for (const [parentID, list] of Object.entries(childrenByParent)) {
+    next[parentID] = list.map((s) => {
+      if (s.id !== id) return s
+      changed = true
+      return update(s)
+    })
+  }
+  return changed ? next : childrenByParent
 }
 
 export function pageSize(): number {
@@ -169,7 +187,7 @@ interface SessionsState {
   childrenError: string | null
 
   // Actions
-  loadSessions: () => Promise<void>
+  loadSessions: (fresh?: boolean) => Promise<void>
   loadChildren: (parentID: string) => Promise<void>
   selectSession: (sessionID: string, directory?: string) => Promise<void>
   loadOlderMessages: () => Promise<void>
@@ -241,6 +259,53 @@ const OLDER_FLIGHT_STUCK_MS = 180_000
 // selectSession commit, which refreshes against the post-drop
 // server state instead of trusting its pre-drop snapshot.
 let pendingOversizeResync = false
+
+// Share the global raw session pool between the root list and the subagent
+// section: both used to fetch the same 500-session payload ~350ms apart.
+// Keyed by client identity; invalidated on any session mutation/event.
+const SESSION_POOL_TTL_MS = 30_000
+interface SessionPoolEntry {
+  identity: object
+  at: number
+  sessions: Session[]
+}
+let sessionPoolCache: SessionPoolEntry | null = null
+let sessionPoolFlight: { identity: object; promise: Promise<Session[]> } | null = null
+let sessionPoolSeq = 0
+
+export function invalidateSessionPool(): void {
+  sessionPoolSeq++
+  sessionPoolCache = null
+  sessionPoolFlight = null
+}
+
+function poolIdentity(client: Client): object {
+  // clientForDirectory(undefined) mints a new Client object when the active
+  // connection has a directory, so identity must follow the shared base
+  // snapshot rather than client reference.
+  return useConnections.getState().clientBase ?? client
+}
+
+function getSessionPool(client: Client, force = false): Promise<Session[]> {
+  const identity = poolIdentity(client)
+  const cached = sessionPoolCache
+  if (!force && cached && cached.identity === identity && Date.now() - cached.at < SESSION_POOL_TTL_MS) {
+    return Promise.resolve(cached.sessions)
+  }
+  if (sessionPoolFlight && sessionPoolFlight.identity === identity) return sessionPoolFlight.promise
+  const seq = sessionPoolSeq
+  const promise = client.session.list().then((sessions) => {
+    if (seq === sessionPoolSeq) sessionPoolCache = { identity, at: Date.now(), sessions }
+    return sessions
+  })
+  sessionPoolFlight = { identity, promise }
+  promise
+    .finally(() => {
+      if (sessionPoolFlight?.promise === promise) sessionPoolFlight = null
+    })
+    .catch(() => {})
+  return promise
+}
 
 // Get the right client for a session's directory
 function clientFor(directory?: string): Client | null {
@@ -361,7 +426,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
   childrenLoading: false,
   childrenError: null,
 
-  loadSessions: async () => {
+  loadSessions: async (fresh) => {
     if (isSwitching()) return
     const connState = useConnections.getState()
     // Use a directory-less client so the server returns sessions from ALL projects,
@@ -372,11 +437,19 @@ export const useSessions = create<SessionsState>((set, get) => ({
       return
     }
 
+    const gen = sessionPoolSeq
     try {
       set({ isLoading: true, error: null })
       // A directory-less list includes sessions across projects. Each row carries
       // its own directory into the session route so subsequent operations stay scoped.
-      const sessions = await client.session.list({ roots: true, limit: 50 })
+      const pool = await getSessionPool(client, fresh)
+      // A session event landed while the list was in flight: it already updated
+      // the store, so committing this older snapshot would regress it.
+      if (gen !== sessionPoolSeq) {
+        set({ isLoading: false })
+        return
+      }
+      const sessions = normalizeSessions(pool, { roots: true, limit: 50 })
       set({ sessions, isLoading: false })
       // Fire-and-forget: cold-start marker for sessions that went busy before
       // the app opened — SSE never replays their busy event, so the list
@@ -387,12 +460,9 @@ export const useSessions = create<SessionsState>((set, get) => ({
     }
   },
 
-  // #187: fetch the global session pool (same list() as loadSessions, no
-  // params so no roots filter) and keep only this parent's children.
-  // Deliberately its own list() call rather than sharing loadSessions' pool
-  // — simpler, lower-risk; pool-sharing is a follow-up optimisation. A
-  // failure here never touches the root list or the transcript: the section
-  // shows its own error + retry.
+  // #187: keep only this parent's children from the shared global pool.
+  // A failure here never touches the root list or the transcript: the
+  // section shows its own error + retry.
   loadChildren: async (parentID) => {
     if (isSwitching()) return
     const connState = useConnections.getState()
@@ -402,11 +472,17 @@ export const useSessions = create<SessionsState>((set, get) => ({
       return
     }
 
+    const gen = sessionPoolSeq
     try {
       set({ childrenLoading: true, childrenError: null })
-      const pool = await client.session.list()
+      const pool = await getSessionPool(client)
+      if (gen !== sessionPoolSeq) {
+        set({ childrenLoading: false })
+        return
+      }
+      const children = selectChildren(pool, parentID)
       set((state) => ({
-        childrenByParent: { ...state.childrenByParent, [parentID]: selectChildren(pool, parentID) },
+        childrenByParent: { ...state.childrenByParent, [parentID]: children },
         childrenLoading: false,
       }))
     } catch (error) {
@@ -526,6 +602,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
 
     try {
       const created = await client.session.create({ title, ...(directory ? { directory } : {}) })
+      invalidateSessionPool()
       // Don't optimistically add to sessions list — let loadSessions() handle it
       // to avoid duplicate key errors from race conditions
       set({
@@ -559,6 +636,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
 
     try {
       await client.session.delete(sessionID)
+      invalidateSessionPool()
       set((state) => ({
         sessions: state.sessions.filter((s) => s.id !== sessionID),
         currentSession: state.currentSession?.id === sessionID ? null : state.currentSession,
@@ -1014,6 +1092,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
           sessions: state.sessions.map((s) => (s.id === session.id ? mergeUsage(s) : s)),
           currentSession:
             state.currentSession?.id === session.id ? mergeUsage(state.currentSession) : state.currentSession,
+          childrenByParent: mapChildren(state.childrenByParent, session.id, mergeUsage),
           isLoading: isLiveEventForSession(session.id, state.currentSession?.id) ? false : state.isLoading,
         }))
         break
@@ -1036,6 +1115,7 @@ export const useSessions = create<SessionsState>((set, get) => ({
         set((state) => ({
           sessions: state.sessions.map((s) => (s.id === sessionID ? merge(s) : s)),
           currentSession: state.currentSession?.id === sessionID ? merge(state.currentSession) : state.currentSession,
+          childrenByParent: mapChildren(state.childrenByParent, sessionID, merge),
         }))
         break
       }

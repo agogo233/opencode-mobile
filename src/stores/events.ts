@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { useConnections } from "./connections"
 import { useTailscale } from "./tailscale"
-import { useSessions, abortedSessions, scheduleRefreshMessages, compactionIDsOf } from "./sessions"
+import { useSessions, abortedSessions, scheduleRefreshMessages, compactionIDsOf, invalidateSessionPool } from "./sessions"
 import { mergePaged } from "../lib/message-diff-merge"
 import { send as notify } from "../lib/notifications"
 import { sanitizeBody } from "../lib/notify-format"
@@ -710,6 +710,7 @@ export const useEvents = create<EventsState>((set, get) => ({
             case "session.updated": {
               const info = props.info as Session | undefined
               if (!info) break
+              invalidateSessionPool()
               useSessions.getState().handleEvent({ type, properties: { info } } as any)
               break
             }
@@ -724,20 +725,20 @@ export const useEvents = create<EventsState>((set, get) => ({
             case "session.created": {
               const info = props.info as Session | undefined
               if (!info) break
+              invalidateSessionPool()
               // #187 (AC3): route on parentID — a child must never reach the
-              // root list. Roots prepend exactly as before; children upsert
-              // into childrenByParent ONLY if that parent's key already
-              // exists (its section already loaded); otherwise ignore — the
-              // next loadChildren fetch picks the child up.
+              // root list. Roots prepend as before; children always upsert
+              // into childrenByParent (even before the section's first load)
+              // so a shared-pool snapshot can't miss a live-created child.
               if (info.parentID) {
                 useSessions.setState((state) => {
-                  const existing = state.childrenByParent[info.parentID as string]
-                  if (!existing) return {}
+                  const parentID = info.parentID as string
+                  const existing = state.childrenByParent[parentID] ?? []
                   if (existing.some((s) => s.id === info.id)) return {}
                   return {
                     childrenByParent: {
                       ...state.childrenByParent,
-                      [info.parentID as string]: [info, ...existing],
+                      [parentID]: [info, ...existing],
                     },
                   }
                 })
@@ -758,14 +759,19 @@ export const useEvents = create<EventsState>((set, get) => ({
               const info = props.info as Session | undefined
               const deletedID = info?.id ?? (props.sessionID as string | undefined)
               if (!deletedID) break
+              invalidateSessionPool()
               useSessions.setState((state) => {
-                const parentID = info?.parentID
-                const children = parentID ? state.childrenByParent[parentID] : undefined
+                // Newer v2 servers send only sessionID, so clean the id from
+                // every parent's child list and drop a deleted parent's key.
+                const childrenByParent: Record<string, Session[]> = {}
+                for (const [parentID, list] of Object.entries(state.childrenByParent)) {
+                  if (parentID === deletedID) continue
+                  const filtered = list.filter((s) => s.id !== deletedID)
+                  if (filtered.length) childrenByParent[parentID] = filtered
+                }
                 return {
                   sessions: state.sessions.filter((s) => s.id !== deletedID),
-                  ...(parentID && children
-                    ? { childrenByParent: { ...state.childrenByParent, [parentID]: children.filter((s) => s.id !== deletedID) } }
-                    : {}),
+                  childrenByParent,
                   ...(state.currentSession?.id === deletedID ? { currentSession: null, messages: [], parts: {} } : {}),
                 }
               })

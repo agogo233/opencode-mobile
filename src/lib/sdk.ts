@@ -412,6 +412,26 @@ function createV2Client(config: ClientConfig) {
     return toSession(body.data)
   }
 
+  // /api/location is shared by project.current() and path.get(); both are
+  // fetched together for connection metadata. Coalesce concurrent reads (keyed
+  // by the location query) so that pair costs one request instead of two.
+  let locationFlight: { key: string; promise: Promise<{ directory: string; project?: { id: string; directory: string; canonical: string } }> } | null = null
+  const getLocation = () => {
+    const key = loc()
+    if (locationFlight && locationFlight.key === key) return locationFlight.promise
+    const promise = request<{ directory: string; project?: { id: string; directory: string; canonical: string } }>(
+      config,
+      appendQuery("/api/location", key),
+    )
+    locationFlight = { key, promise }
+    promise
+      .finally(() => {
+        if (locationFlight?.promise === promise) locationFlight = null
+      })
+      .catch(() => {})
+    return promise
+  }
+
   // Bounded chat-page fetch (#331). `limit` counts chat messages:
   // toMessageWithParts drops non-chat markers after paging, so raw
   // pages can yield zero chat messages. This loop follows bounded
@@ -802,10 +822,7 @@ project: {
         return (body || []).map(toProject)
       },
       current: async (): Promise<Project> => {
-        const info = await request<{ directory: string; project?: { id: string; directory: string; canonical: string } }>(
-          config,
-          appendQuery("/api/location", loc()),
-        )
+        const info = await getLocation()
         return {
           id: info.project?.id ?? "",
           name: info.project?.canonical ?? info.directory,
@@ -882,10 +899,7 @@ project: {
       // config, so `home` falls back to the server's current directory (used
       // by the directory browser only to expand `~`).
       get: async () => {
-        const info = await request<{ directory: string; project?: { id: string; directory: string; canonical: string } }>(
-          config,
-          appendQuery("/api/location", loc()),
-        )
+        const info = await getLocation()
         return {
           home: info.directory,
           state: "",
@@ -994,24 +1008,28 @@ project: {
           variant?: string
         },
       ): Promise<void> => {
-        if (params.model) {
-          await request<void>(config, `/api/session/${sessionID}/model`, {
-            method: "POST",
-            body: JSON.stringify({
-              model: {
-                id: params.model.modelID,
-                providerID: params.model.providerID,
-                ...(params.variant ? { variant: params.variant } : {}),
-              },
-            }),
-          })
-        }
-        if (params.agent) {
-          await request<void>(config, `/api/session/${sessionID}/agent`, {
-            method: "POST",
-            body: JSON.stringify({ agent: params.agent }),
-          })
-        }
+        // Model and agent selection are independent session-state writes; run
+        // them together so a send costs one round-trip before the prompt.
+        await Promise.all([
+          params.model
+            ? request<void>(config, `/api/session/${sessionID}/model`, {
+                method: "POST",
+                body: JSON.stringify({
+                  model: {
+                    id: params.model.modelID,
+                    providerID: params.model.providerID,
+                    ...(params.variant ? { variant: params.variant } : {}),
+                  },
+                }),
+              })
+            : Promise.resolve(),
+          params.agent
+            ? request<void>(config, `/api/session/${sessionID}/agent`, {
+                method: "POST",
+                body: JSON.stringify({ agent: params.agent }),
+              })
+            : Promise.resolve(),
+        ])
         const text = params.parts
           .filter((p): p is { type: "text"; text: string } => p.type === "text")
           .map((p) => p.text)
@@ -1162,7 +1180,7 @@ project: {
         let location = loc()
         if (!location) {
           try {
-            const here = await request<{ directory: string }>(config, "/api/location")
+            const here = await getLocation()
             location = locationQuery(here.directory)
           } catch {
             // leave unscoped — provider list alone still renders something

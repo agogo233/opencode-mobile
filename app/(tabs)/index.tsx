@@ -397,7 +397,7 @@ export default function SessionsScreen() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true)
     try {
-      await Promise.all([loadSessions(), refreshProject()])
+      await Promise.all([loadSessions(true), refreshProject()])
     } catch (err) {
       console.error("Refresh failed:", err)
     } finally {
@@ -420,7 +420,7 @@ export default function SessionsScreen() {
       await renameClient.session.update(renaming.id, { title })
       setRenaming(null)
       setRenameText("")
-      loadSessions()
+      loadSessions(true)
     } catch (err) {
       console.error("Rename failed:", err)
       Alert.alert(t("sessionsList.alerts.renameFailedTitle"), t("sessionsList.alerts.renameFailedMessage"))
