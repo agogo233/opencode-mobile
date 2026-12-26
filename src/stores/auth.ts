@@ -43,19 +43,25 @@ export const useAuth = create<AuthState>((set, get) => ({
     try {
       set({ isLoading: true, error: null })
 
-      // Check biometric availability
-      const hasHardware = await LocalAuthentication.hasHardwareAsync()
-      const isEnrolled = await LocalAuthentication.isEnrolledAsync()
+      // These native/secure-store lookups are independent; run them together
+      // so cold start waits one round-trip instead of four serial ones. The
+      // biometric-type call is only meaningful with enrolled hardware, so its
+      // failure is rethrown only when that answer is actually used.
+      const typesP = LocalAuthentication.supportedAuthenticationTypesAsync().then(
+        (types) => ({ ok: true as const, types }),
+        (error: unknown) => ({ ok: false as const, error, types: [] as LocalAuthentication.AuthenticationType[] }),
+      )
+      const [hasHardware, isEnrolled, typesR, stored] = await Promise.all([
+        LocalAuthentication.hasHardwareAsync(),
+        LocalAuthentication.isEnrolledAsync(),
+        typesP,
+        SecureStore.getItemAsync(AUTH_SETTINGS_KEY),
+      ])
       const hasBiometrics = hasHardware && isEnrolled
-
-      let biometricType: LocalAuthentication.AuthenticationType | null = null
-      if (hasBiometrics) {
-        const types = await LocalAuthentication.supportedAuthenticationTypesAsync()
-        biometricType = types[0] || null
-      }
+      if (hasBiometrics && !typesR.ok) throw typesR.error
+      const biometricType: LocalAuthentication.AuthenticationType | null = hasBiometrics ? typesR.types[0] || null : null
 
       // Load settings
-      const stored = await SecureStore.getItemAsync(AUTH_SETTINGS_KEY)
       const settings: AuthSettings = stored ? JSON.parse(stored) : DEFAULT_SETTINGS
 
       // If biometric is not required, auto-authenticate
