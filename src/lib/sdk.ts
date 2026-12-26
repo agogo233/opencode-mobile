@@ -29,7 +29,7 @@ import {
 } from "./guarded-fetch"
 import { parsePageBodyFast } from "./page-fast-path"
 import { createPageBudgetMeter, enforcePageBudget } from "./message-merge"
-import { apiErrorFor, isAuthError, isAuthStatus } from "./api-error"
+import { ApiError, apiErrorFor, isAuthError } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
 import { createV1Client } from "./sdk-v1"
@@ -63,7 +63,7 @@ import {
   type V2SessionInfo,
 } from "./v2-shape"
 
-export { ApiAuthError, isAuthError } from "./api-error"
+export { ApiError, ApiAuthError, isAuthError } from "./api-error"
 
 // Guarded transport (#331 §1.6): every API body rides expo/fetch streaming.
 setGuardedFetchImpl(expoFetch as unknown as (url: string, init?: RequestInit) => Promise<Response>)
@@ -324,18 +324,6 @@ const REQUEST_TIMEOUT_MS = 30_000
 // page fetch, sized for slow links streaming such bodies.
 const PAGE_TIMEOUT_MS = 300_000
 
-// Thrown by request() on a non-2xx, non-auth response. Carries the HTTP status
-// so callers can distinguish e.g. 404 (older server, endpoint missing) or 409
-// (session busy) from other failures without parsing the message string.
-export class ApiError extends Error {
-  status: number
-  constructor(status: number, body: string) {
-    super(`API Error: ${status} - ${body}`)
-    this.name = "ApiError"
-    this.status = status
-  }
-}
-
 function createHeaders(config: ClientConfig): HeadersInit {
   return buildRequestHeaders(config)
 }
@@ -368,7 +356,7 @@ async function request<T>(
     if (!response.ok) {
       const error = (await readTextPrefix(response)).slice(0, ERROR_TEXT_SLICE)
       const message = `API Error: ${response.status} - ${error}`
-      throw isAuthStatus(response.status) ? apiErrorFor(response.status, message) : new ApiError(response.status, message)
+      throw apiErrorFor(response.status, message)
     }
     // Several v2 endpoints answer 204/empty (model/agent selection, form &
     // permission replies) — parsing "" as JSON would throw.
@@ -388,7 +376,7 @@ async function requestCapped<T>(config: ClientConfig, path: string, options: Req
     if (!response.ok) {
       const error = (await readTextPrefix(response)).slice(0, ERROR_TEXT_SLICE)
       const message = `API Error: ${response.status} - ${error}`
-      throw isAuthStatus(response.status) ? apiErrorFor(response.status, message) : new ApiError(response.status, message)
+      throw apiErrorFor(response.status, message)
     }
     const body = await readTextCapped(response)
     if (!body) return undefined as T
@@ -470,7 +458,7 @@ function createV2Client(config: ClientConfig) {
         if (!response.ok) {
           const error = (await readTextPrefix(response)).slice(0, ERROR_TEXT_SLICE)
           const message = `API Error: ${response.status} - ${error}`
-          throw isAuthStatus(response.status) ? apiErrorFor(response.status, message) : new ApiError(response.status, message)
+          throw apiErrorFor(response.status, message)
         }
         const rows: MessageWithParts[] = []
         const budget = createPageBudgetMeter()

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { ApiAuthError, apiErrorFor, isAuthError, isAuthStatus } from "./api-error.ts"
+import { ApiAuthError, ApiError, apiErrorFor, isAuthError, isAuthStatus } from "./api-error.ts"
 
 test("isAuthStatus: 401 and 403 are auth failures", () => {
   assert.equal(isAuthStatus(401), true)
@@ -18,19 +18,27 @@ test("isAuthStatus: other statuses are not auth failures", () => {
 test("apiErrorFor: 401/403 produce an ApiAuthError carrying the status", () => {
   const err401 = apiErrorFor(401, "API Error: 401 - Unauthorized")
   assert.ok(err401 instanceof ApiAuthError)
+  assert.ok(err401 instanceof ApiError)
   assert.equal(err401.status, 401)
   assert.equal(err401.message, "API Error: 401 - Unauthorized")
 
   const err403 = apiErrorFor(403, "API Error: 403 - Forbidden")
   assert.ok(err403 instanceof ApiAuthError)
+  assert.ok(err403 instanceof ApiError)
   assert.equal(err403.status, 403)
 })
 
-test("apiErrorFor: other statuses produce a plain Error, not ApiAuthError", () => {
+test("apiErrorFor: other statuses produce an ApiError carrying the status, not ApiAuthError", () => {
   const err = apiErrorFor(500, "API Error: 500 - Internal Server Error")
-  assert.ok(err instanceof Error)
+  assert.ok(err instanceof ApiError)
+  assert.equal(err.status, 500)
   assert.equal(err instanceof ApiAuthError, false)
   assert.equal(err.message, "API Error: 500 - Internal Server Error")
+
+  const err404 = apiErrorFor(404, "API Error: 404 - Not Found")
+  assert.ok(err404 instanceof ApiError)
+  assert.equal(err404.status, 404)
+  assert.equal(err404 instanceof ApiAuthError, false)
 })
 
 test("isAuthError: type guard matches only ApiAuthError instances", () => {

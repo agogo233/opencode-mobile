@@ -16,7 +16,7 @@ import { fetch as expoFetch } from "expo/fetch"
 import { buildRequestHeaders } from "./headers"
 import { SSEParser, SSE_LIVENESS_EVENT_TYPE, SSE_OVERSIZE_DROPPED_EVENT_TYPE } from "./sse"
 import { streamSseText } from "./sse-xhr"
-import { apiErrorFor } from "./api-error"
+import { ApiError, apiErrorFor } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
 // Type-only: erased at build time, so this adds no runtime cycle with sdk.ts
@@ -39,7 +39,7 @@ import { normalizeErrorField } from "./error-text"
 import { capMessageInfo, capMessageWithParts, capPart, type PartTruncationInfo } from "./part-caps"
 import { createPageBudgetMeter, enforcePageBudget, toCarrier } from "./message-merge"
 
-export { ApiAuthError, isAuthError } from "./api-error"
+export { ApiError, ApiAuthError, isAuthError } from "./api-error"
 
 // Guarded transport (#331 §1.6): every API body rides expo/fetch streaming.
 setGuardedFetchImpl(expoFetch as unknown as (url: string, init?: RequestInit) => Promise<Response>)
@@ -258,18 +258,6 @@ const PAGE_TIMEOUT_MS = 300_000
 // watchdog was superseded by the XHR SSE transport (sse-xhr.ts), which
 // carries its own bounded dial and idle watchdog.
 const COMPACT_TIMEOUT_MS = 120_000
-
-// Thrown by request() on a non-2xx response. Carries the HTTP status so
-// callers can distinguish e.g. 404 (older server, endpoint missing) from
-// other failures without parsing the message string.
-export class ApiError extends Error {
-  status: number
-  constructor(status: number, body: string) {
-    super(`API Error: ${status} - ${body}`)
-    this.name = "ApiError"
-    this.status = status
-  }
-}
 
 function createHeaders(config: ClientConfig): HeadersInit {
   return buildRequestHeaders(config)
@@ -871,7 +859,7 @@ export function createV1Client(config: ClientConfig) {
         await withGuardedFetch(url, { method: "POST", headers, body }, REQUEST_TIMEOUT_MS, async (response) => {
           if (!response.ok) {
             const error = (await readTextPrefix(response)).slice(0, ERROR_TEXT_SLICE)
-            throw new Error(`Failed to send message: ${response.status} - ${error}`)
+            throw apiErrorFor(response.status, `Failed to send message: ${response.status} - ${error}`)
           }
           await readTextPrefix(response)
         })
@@ -898,7 +886,7 @@ export function createV1Client(config: ClientConfig) {
           async (response) => {
             if (!response.ok) {
               const error = (await readTextPrefix(response)).slice(0, ERROR_TEXT_SLICE)
-              throw new Error(`Failed to run command: ${response.status} - ${error}`)
+              throw apiErrorFor(response.status, `Failed to run command: ${response.status} - ${error}`)
             }
             await readTextPrefix(response)
           },

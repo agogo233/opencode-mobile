@@ -1185,3 +1185,168 @@ test("A13 (#331 §2.4, Stage 4 F1): v1 pageContaining budget still stops the sca
     await srv.close()
   }
 })
+
+async function startRouteServer(
+  handler: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => void,
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const sockets = new Set<import("node:net").Socket>()
+  const server = http.createServer(handler)
+  server.on("connection", (socket) => {
+    sockets.add(socket)
+    socket.on("close", () => sockets.delete(socket))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address() as { port: number }
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: async () => {
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    },
+  }
+}
+
+test("v1 client: 200 HTML on /experimental/session falls back to legacy /session", async () => {
+  const { createClient } = await import("./sdk.ts")
+  const srv = await startRouteServer((req, res) => {
+    const { pathname } = new URL(req.url ?? "/", "http://localhost")
+    if (pathname === "/experimental/session") {
+      res.writeHead(200, { "Content-Type": "text/html" })
+      res.end("<!doctype html><html><body>web ui</body></html>")
+      return
+    }
+    if (pathname === "/session") {
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(
+        JSON.stringify([
+          {
+            id: "ses_legacy",
+            slug: "legacy",
+            projectID: "proj",
+            directory: "/tmp/project",
+            title: "Legacy",
+            version: "1.18.32",
+            time: { created: 1, updated: 2 },
+          },
+        ]),
+      )
+      return
+    }
+    res.writeHead(404, { "Content-Type": "application/json" })
+    res.end(JSON.stringify({ error: "not found" }))
+  })
+  try {
+    const client = createClient({ baseUrl: srv.url, api: "v1" })
+    const sessions = await client.session.list({ limit: 50 })
+    assert.equal(sessions.length, 1)
+    assert.equal(sessions[0].id, "ses_legacy")
+    assert.equal(sessions[0].title, "Legacy")
+  } finally {
+    await srv.close()
+  }
+})
+
+test("v1 client: typed 404 degrades file routes and preserves shared ApiError identity", async () => {
+  const { createClient, ApiError } = await import("./sdk.ts")
+  const srv = await startRouteServer((_req, res) => {
+    res.writeHead(404, { "Content-Type": "application/json" })
+    res.end(JSON.stringify({ error: "not found" }))
+  })
+  try {
+    const client = createClient({ baseUrl: srv.url, api: "v1" })
+    assert.deepEqual(await client.file.searchFiles({ query: "x" }), [])
+    assert.equal(await client.file.status(), null)
+    assert.equal(await client.file.roots(), null)
+    for (const invoke of [() => client.file.read({ path: "missing" }), () => client.session.revert("ses_1", "msg_1")]) {
+      let caught: unknown
+      try {
+        await invoke()
+      } catch (err) {
+        caught = err
+      }
+      assert.ok(caught instanceof ApiError, "404 must throw the shared ApiError instance")
+      assert.equal((caught as { status?: number }).status, 404)
+      assert.equal((caught as Error).message, 'API Error: 404 - {"error":"not found"}')
+    }
+  } finally {
+    await srv.close()
+  }
+})
+
+test("v1 client: prompt and command 401 errors are shared ApiAuthError instances", async () => {
+  const { createClient, ApiError, ApiAuthError, isAuthError } = await import("./sdk.ts")
+  const srv = await startRouteServer((_req, res) => {
+    res.writeHead(401, { "Content-Type": "application/json" })
+    res.end(JSON.stringify({ error: "unauthorized" }))
+  })
+  try {
+    const client = createClient({ baseUrl: srv.url, api: "v1" })
+    const calls = [
+      [
+        () => client.session.prompt("ses_1", { parts: [{ type: "text" as const, text: "hi" }] }),
+        'Failed to send message: 401 - {"error":"unauthorized"}',
+      ],
+      [
+        () => client.session.command("ses_1", { command: "compact", arguments: "" }),
+        'Failed to run command: 401 - {"error":"unauthorized"}',
+      ],
+    ] as const
+    for (const [call, expectedMessage] of calls) {
+      let caught: unknown
+      try {
+        await call()
+      } catch (err) {
+        caught = err
+      }
+      assert.ok(caught instanceof ApiAuthError)
+      assert.ok(caught instanceof ApiError)
+      assert.equal(isAuthError(caught), true)
+      assert.equal((caught as { status?: number }).status, 401)
+      assert.equal((caught as Error).message, expectedMessage)
+    }
+  } finally {
+    await srv.close()
+  }
+})
+
+test("v2 client: 500 is a shared ApiError and 401 is a shared ApiAuthError", async () => {
+  const { createClient, ApiError, ApiAuthError, isAuthError } = await import("./sdk.ts")
+  const srv = await startRouteServer((req, res) => {
+    const { pathname } = new URL(req.url ?? "/", "http://localhost")
+    if (pathname === "/api/find/file") {
+      res.writeHead(500, { "Content-Type": "application/json" })
+      res.end(JSON.stringify({ error: "boom" }))
+      return
+    }
+    res.writeHead(401, { "Content-Type": "application/json" })
+    res.end(JSON.stringify({ error: "unauthorized" }))
+  })
+  try {
+    const client = createClient({ baseUrl: srv.url })
+    let serverError: unknown
+    try {
+      await client.file.searchFiles({ query: "x" })
+    } catch (err) {
+      serverError = err
+    }
+    assert.ok(serverError instanceof ApiError)
+    assert.equal(serverError instanceof ApiAuthError, false)
+    assert.equal(isAuthError(serverError), false)
+    assert.equal((serverError as { status?: number }).status, 500)
+    assert.equal((serverError as Error).message, 'API Error: 500 - {"error":"boom"}')
+
+    let authError: unknown
+    try {
+      await client.file.read({ path: "x" })
+    } catch (err) {
+      authError = err
+    }
+    assert.ok(authError instanceof ApiAuthError)
+    assert.ok(authError instanceof ApiError)
+    assert.equal(isAuthError(authError), true)
+    assert.equal((authError as { status?: number }).status, 401)
+    assert.equal((authError as Error).message, 'API Error: 401 - {"error":"unauthorized"}')
+  } finally {
+    await srv.close()
+  }
+})
