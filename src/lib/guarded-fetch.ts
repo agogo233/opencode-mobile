@@ -21,6 +21,17 @@ export class ResponseTooLargeError extends Error {
   }
 }
 
+export class RequestTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Request timed out after ${timeoutMs}ms`)
+    this.name = "RequestTimeoutError"
+  }
+}
+
+export function isRequestCancelled(err: unknown): boolean {
+  return err instanceof Error && (err.name === "AbortError" || err.message === "Request aborted")
+}
+
 export const GUARDED_READ_CAP = 16 * 1024 * 1024
 export const FALLBACK_BODY_CAP = 8 * 1024 * 1024
 export const ERROR_PREFIX_CAP = 64 * 1024
@@ -154,8 +165,8 @@ export async function readTextPrefix(response: Response, maxBytes: number = ERRO
 /**
  * Fetch with a timer spanning headers + body consumption. `consume` reads
  * the body (capped helpers / capped parser); the timer clears only after
- * it settles. Timeout maps to Error("Request timed out after Nms");
- * a parent-signal abort propagates as the abort error.
+ * it settles. Timeout maps to RequestTimeoutError; a parent-signal abort
+ * propagates as "Request aborted" even if the fetch impl ignores the signal.
  */
 export async function withGuardedFetch<T>(
   url: string,
@@ -174,21 +185,29 @@ export async function withGuardedFetch<T>(
     }, timeoutMs)
     const onParentAbort = () => controller.abort()
     parentSignal?.addEventListener("abort", onParentAbort)
+    let abortListener: (() => void) | null = null
+    const aborted = new Promise<never>((_resolve, reject) => {
+      const fail = () => reject(new Error("Request aborted"))
+      if (controller.signal.aborted) {
+        fail()
+        return
+      }
+      abortListener = fail
+      controller.signal.addEventListener("abort", fail, { once: true })
+    })
     try {
-      const response = await fetchImpl(url, { ...init, signal: controller.signal })
-      // Race the body consumption against abort so the timeout fires even
-      // when a consume path ignores the signal (a real streaming reader
-      // rejects on abort; the race makes the bound unconditional).
-      const aborted = new Promise<never>((_resolve, reject) => {
-        controller.signal.addEventListener("abort", () => reject(controller.signal.reason ?? new Error("Request aborted")), { once: true })
-      })
+      const response = await Promise.race([
+        fetchImpl(url, { ...init, signal: controller.signal }),
+        aborted,
+      ])
       return await Promise.race([consume(response), aborted])
     } catch (error) {
-      if (timedOut) throw new Error(`Request timed out after ${timeoutMs}ms`)
+      if (timedOut) throw new RequestTimeoutError(timeoutMs)
       throw error
     } finally {
       clearTimeout(timer)
       parentSignal?.removeEventListener("abort", onParentAbort)
+      if (abortListener) controller.signal.removeEventListener("abort", abortListener)
     }
   }
   // expo/fetch Android NativeResponse races its IO pump thread against

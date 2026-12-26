@@ -25,6 +25,7 @@ import { useLocalSearchParams, useRouter, useFocusEffect, useNavigation } from "
 import { Ionicons } from "@expo/vector-icons"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
+import * as Network from "expo-network"
 import type { ImagePickerResult } from "expo-image-picker"
 import type { Action as ImageManipulatorAction } from "expo-image-manipulator"
 import type BottomSheet from "@gorhom/bottom-sheet"
@@ -57,6 +58,7 @@ import { mimeForPath } from "../../src/lib/file-mime"
 import { nameOf } from "../../src/lib/path-utils"
 import { messagePartsToSelectableText } from "../../src/lib/message-text"
 import { deriveCompaction } from "../../src/lib/compaction-state"
+import { isRequestCancelled, RequestTimeoutError } from "../../src/lib/guarded-fetch"
 import { boundForDisplay, chunkText } from "../../src/lib/text-bounds"
 import { isAtBottom, shouldAutoScroll, shouldShowScrollButton, transcriptSignature } from "../../src/lib/auto-scroll"
 import { MessageNavigation } from "../../src/lib/message-navigation"
@@ -172,6 +174,13 @@ export default function SessionScreen() {
   const commandSheetRef = useRef<BottomSheet>(null)
   const chatInputRef = useRef<TextInput>(null)
   const creatingInFlight = useRef(false)
+  const compactInFlightRef = useRef(false)
+  const compactPendingRef = useRef(false)
+  const compactBaselineIDsRef = useRef<Set<string>>(new Set())
+  const compactSeenRunningRef = useRef(false)
+  const compactAbortRef = useRef<AbortController | null>(null)
+  const compactResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [compactPending, setCompactPending] = useState(false)
   const [input, setInput] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [showInfo, setShowInfo] = useState(false)
@@ -314,6 +323,27 @@ export default function SessionScreen() {
     () => deriveCompaction(messages, compactionIDs, sessionStatus ? sessionStatus.type !== "idle" : true),
     [messages, compactionIDs, sessionStatus],
   )
+  const compactBusy = compaction.anyRunning || compactPending
+
+  const releaseCompactAfterResume = useCallback(() => {
+    if (!compactPendingRef.current || compactInFlightRef.current) return
+    if (useSessions.getState().currentSession?.id !== id) return
+    if (compactResumeTimerRef.current) clearTimeout(compactResumeTimerRef.current)
+    compactResumeTimerRef.current = setTimeout(() => {
+      compactResumeTimerRef.current = null
+      if (!compactPendingRef.current || compactInFlightRef.current) return
+      if (useSessions.getState().currentSession?.id !== id) return
+      void useSessions
+        .getState()
+        .refreshMessages()
+        .finally(() => {
+          if (compactInFlightRef.current) return
+          if (useSessions.getState().currentSession?.id !== id) return
+          compactPendingRef.current = false
+          setCompactPending(false)
+        })
+    }, 300)
+  }, [id])
 
   // Unknown-status fallback: a disconnect clears sessionStatus, and a server
   // that is already idle never re-emits session.status — so without this, a
@@ -508,6 +538,64 @@ export default function SessionScreen() {
     }
   }, [listOpacity])
 
+  // A summarize POST can run for minutes. Abort it when the app leaves the
+  // foreground or the network drops so the native HTTP stack cannot replay the
+  // non-idempotent request on resume (the v1 server keeps compacting; SSE is
+  // the source of truth for the round). Keep the compact lock until a resume
+  // refresh confirms whether the server accepted the aborted request.
+  useEffect(() => {
+    const cancelResume = () => {
+      if (!compactResumeTimerRef.current) return
+      clearTimeout(compactResumeTimerRef.current)
+      compactResumeTimerRef.current = null
+    }
+    const abortCompact = () => {
+      cancelResume()
+      compactAbortRef.current?.abort()
+    }
+    const appSub = AppState.addEventListener("change", (next) => {
+      if (next !== "active") abortCompact()
+      else releaseCompactAfterResume()
+    })
+    const networkSub = Network.addNetworkStateListener((state) => {
+      if (state.isConnected === false) abortCompact()
+      if (state.isConnected === true) releaseCompactAfterResume()
+    })
+    return () => {
+      cancelResume()
+      appSub.remove()
+      networkSub.remove()
+      abortCompact()
+    }
+  }, [releaseCompactAfterResume])
+
+  useEffect(() => {
+    if (currentSession?.id === id) releaseCompactAfterResume()
+  }, [currentSession?.id, id, releaseCompactAfterResume])
+
+  // The SSE round can settle before a lost/hung summarize response returns;
+  // release the HTTP lock once the round it started has run and finished.
+  useEffect(() => {
+    if (!compactPending) return
+    const newIDs = compactionIDs.filter((roundID) => !compactBaselineIDsRef.current.has(roundID))
+    if (!newIDs.length) return
+    if (compaction.anyRunning) {
+      compactSeenRunningRef.current = true
+      return
+    }
+    const settled = newIDs.some((roundID) => {
+      const state = compaction.byID[roundID]
+      return state === "done" || state === "failed"
+    })
+    if (!compactSeenRunningRef.current && !settled) return
+    const controller = compactAbortRef.current
+    compactAbortRef.current = null
+    compactInFlightRef.current = false
+    compactPendingRef.current = false
+    setCompactPending(false)
+    controller?.abort()
+  }, [compactPending, compactionIDs, compaction])
+
   // Voice input — transcript appends to the text input on completion
   const speech = useSpeech(
     useCallback((text: string) => {
@@ -531,7 +619,7 @@ export default function SessionScreen() {
     // While a compaction round is mid-run the builtin compact is greyed out
     // so a second round can't be fired before the first settles.
     const builtin = builtinCommands(t).map((c) =>
-      c.trigger === "compact" ? { ...c, disabled: compaction.anyRunning } : c,
+      c.trigger === "compact" ? { ...c, disabled: compactBusy } : c,
     )
     const builtinTriggers = new Set(builtin.map((c) => c.trigger))
     const custom: SlashCommand[] = serverCommands
@@ -544,7 +632,7 @@ export default function SessionScreen() {
         type: "custom",
       }))
     return [...custom, ...builtin]
-  }, [serverCommands, i18n.language, compaction.anyRunning])
+  }, [serverCommands, i18n.language, compactBusy])
 
   // --- @-mention (workspace file reference) ---
   const [caretPos, setCaretPos] = useState(0)
@@ -1060,18 +1148,44 @@ export default function SessionScreen() {
           case "compact":
             // A round already running is greyed in the pickers; this guard
             // keeps the handler safe for any caller that bypasses them.
-            if (compaction.anyRunning) return
+            if (compactBusy || compactInFlightRef.current) return
             if (!currentSession || !sessionClient) return
             if (!model) {
               Alert.alert(t("session.slash.compact.title"), t("session.alerts.modelRequired"))
               return
             }
             setInput("")
+            compactBaselineIDsRef.current = new Set(useSessions.getState().compactionIDs)
+            compactSeenRunningRef.current = false
+            const controller = new AbortController()
+            compactInFlightRef.current = true
+            compactPendingRef.current = true
+            compactAbortRef.current = controller
+            setCompactPending(true)
             sessionClient.session
-              .compact(currentSession.id, { providerID: model.providerID, modelID: model.modelID })
+              .compact(
+                currentSession.id,
+                { providerID: model.providerID, modelID: model.modelID },
+                controller.signal,
+              )
               .catch((err) => {
+                if (
+                  controller.signal.aborted ||
+                  err instanceof RequestTimeoutError ||
+                  isRequestCancelled(err)
+                ) {
+                  return
+                }
                 console.error("Compact failed:", err)
                 Alert.alert(t("session.slash.compact.title"), t("session.alerts.compactFailed"))
+              })
+              .finally(() => {
+                if (compactAbortRef.current !== controller) return
+                compactAbortRef.current = null
+                compactInFlightRef.current = false
+                if (controller.signal.aborted) return
+                compactPendingRef.current = false
+                setCompactPending(false)
               })
             return
         }
@@ -1079,7 +1193,7 @@ export default function SessionScreen() {
       setInput(`/${cmd.trigger} `)
       chatInputRef.current?.focus()
     },
-    [router, cycleAgent, currentSession, model, sessionClient, t, compaction.anyRunning],
+    [router, cycleAgent, currentSession, model, sessionClient, t, compactBusy],
   )
 
   // --- Image picking ---

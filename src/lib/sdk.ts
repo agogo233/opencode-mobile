@@ -1066,8 +1066,9 @@ project: {
       compact: async (
         sessionID: string,
         _model?: { providerID: string; modelID: string },
+        signal?: AbortSignal,
       ): Promise<void> => {
-        await request(config, `/api/session/${sessionID}/compact`, { method: "POST" })
+        await request(config, `/api/session/${sessionID}/compact`, { method: "POST", signal })
       },
 
       // v2 replaces abort with interrupt (POST returns {interrupted}).

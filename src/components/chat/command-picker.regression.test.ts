@@ -39,15 +39,23 @@ test("compact is a real builtin command that compacts the session", () => {
   const screen = readScreen()
   assert.ok(screen.includes('trigger: "compact"'), "compact must be in the builtin command list")
   assert.ok(screen.includes('case "compact":'), "compact must have a dedicated handler")
-  assert.ok(screen.includes(".compact(currentSession.id,"), "handler must call session.compact")
+  assert.match(screen, /\.compact\(\s*currentSession\.id,/, "handler must call session.compact")
 })
 
 test("both transports implement compact", () => {
   const v1 = read("../../lib/sdk-v1.ts")
   const v2 = read("../../lib/sdk.ts")
+  const v1Compact = v1.slice(v1.indexOf("compact: ("), v1.indexOf("abort: (sessionID"))
+  const v2Compact = v2.slice(v2.indexOf("compact: async"), v2.indexOf("// v2 replaces abort"))
   assert.ok(v1.includes("/session/${sessionID}/summarize"), "v1 must compact via summarize")
   assert.ok(v1.includes("COMPACT_TIMEOUT_MS"), "v1 summarize needs the extended timeout")
+  assert.ok(v1.includes("const COMPACT_TIMEOUT_MS = 600_000"), "v1 summarize must allow long compactions")
+  assert.ok(v1Compact.includes("signal?: AbortSignal"), "v1 compact must accept a cancellation signal")
+  assert.ok(v1Compact.includes("compactInFlight.get(sessionID)"), "v1 compact must dedupe in-flight requests")
+  assert.ok(v1Compact.includes("signal,"), "v1 summarize must receive the abort signal")
   assert.ok(v2.includes("/api/session/${sessionID}/compact"), "v2 must use the compact endpoint")
+  assert.ok(v2Compact.includes("signal?: AbortSignal"), "v2 compact signature must mirror v1")
+  assert.ok(v2Compact.includes("signal }"), "v2 compact must pass the abort signal to the request")
   assert.ok(
     v1.includes("compact requires the currently selected model"),
     "v1 compact must guard the missing model",
@@ -95,6 +103,21 @@ test("a running compaction round disables the compact command end to end", () =>
   assert.ok(popover.includes("disabled?: boolean"), "SlashCommand must carry the disabled flag")
   assert.ok(picker.includes("disabled={item.disabled}"), "sheet rows must be non-pressable when disabled")
   assert.ok(picker.includes("if (cmd.disabled) return"), "selecting a disabled row is a no-op")
-  assert.ok(screen.includes("disabled: compaction.anyRunning"), "compact is greyed out while a round runs")
-  assert.ok(screen.includes("if (compaction.anyRunning) return"), "the handler refuses a second round")
+  assert.ok(screen.includes("disabled: compactBusy"), "compact is greyed out while a round or request runs")
+  assert.ok(screen.includes("if (compactBusy || compactInFlightRef.current) return"), "the handler refuses a second round")
+})
+
+test("compaction requests are locked and aborted on background or network loss", () => {
+  const screen = readScreen()
+  assert.ok(screen.includes("compactInFlightRef"), "a synchronous in-flight guard must exist")
+  assert.ok(screen.includes("compactPendingRef"), "a pending-state ref must survive resume reconciliation")
+  assert.ok(screen.includes("compactAbortRef.current?.abort()"), "in-flight compaction must be abortable")
+  assert.ok(screen.includes("Network.addNetworkStateListener"), "network loss must abort pending compaction")
+  assert.ok(screen.includes("if (next !== \"active\") abortCompact()"), "backgrounding must abort pending compaction")
+  assert.ok(screen.includes("releaseCompactAfterResume"), "resume must reconcile and release an aborted request lock")
+  assert.ok(screen.includes("compactBaselineIDsRef"), "new rounds must be tracked by id, not count")
+  assert.ok(screen.includes("controller.signal"), "the compact call must receive the abort signal")
+  assert.ok(screen.includes("err instanceof RequestTimeoutError"), "timeouts must be recognized by type")
+  assert.ok(screen.includes("isRequestCancelled(err)"), "aborted requests must be recognized by helper")
+  assert.ok(screen.includes("compactSeenRunningRef"), "round settlement must release a lost response lock")
 })

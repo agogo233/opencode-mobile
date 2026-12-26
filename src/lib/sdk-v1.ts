@@ -254,10 +254,11 @@ const REQUEST_TIMEOUT_MS = 30_000
 const PAGE_TIMEOUT_MS = 300_000
 
 // Summarize runs a full LLM pass over the transcript, so it can outlast the
-// general request timeout on long sessions. The old fetch-reader idle
-// watchdog was superseded by the XHR SSE transport (sse-xhr.ts), which
-// carries its own bounded dial and idle watchdog.
-const COMPACT_TIMEOUT_MS = 120_000
+// general request timeout on long sessions (observed >3m on large sessions).
+// The old 120s bound aborted while the server kept compacting and surfaced a
+// false failure. Callers abort on background/network loss instead so the
+// non-idempotent POST cannot be replayed by the native HTTP stack later.
+const COMPACT_TIMEOUT_MS = 600_000
 
 function createHeaders(config: ClientConfig): HeadersInit {
   return buildRequestHeaders(config)
@@ -452,6 +453,27 @@ async function fetchMessageRows(
 // Next-page cursor from response headers: X-Next-Cursor first, then a
 // Link header's rel="next" before= parameter (both are served by
 // opencode >= 1.2.27).
+// A duplicate caller shares the underlying compact request but still gets its
+// own cancellation path; aborting one caller does not cancel the shared POST.
+function awaitWithSignal(pending: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return pending
+  if (signal.aborted) return Promise.reject(new Error("Request aborted"))
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(new Error("Request aborted"))
+    signal.addEventListener("abort", onAbort, { once: true })
+    pending.then(
+      () => {
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 function nextCursorFromHeaders(headers: Headers): string | null {
   const direct = headers.get("x-next-cursor")
   if (direct) return direct
@@ -471,6 +493,7 @@ export function createV1Client(config: ClientConfig) {
   // reconstructs a clean URL, reports "works now"). A bare URL with no
   // trailing slash is untouched.
   config = { ...config, baseUrl: config.baseUrl.replace(/\/+$/, "") }
+  const compactInFlight = new Map<string, Promise<void>>()
   return {
     global: {
       // `timeoutMs` overrides the default REQUEST_TIMEOUT_MS — used by the
@@ -893,20 +916,28 @@ export function createV1Client(config: ClientConfig) {
         )
       },
 
-      compact: async (
+      compact: (
         sessionID: string,
         model?: { providerID: string; modelID: string },
+        signal?: AbortSignal,
       ): Promise<void> => {
-        if (!model) throw new Error("compact requires the currently selected model on v1 servers")
-        await request(
+        if (!model) return Promise.reject(new Error("compact requires the currently selected model on v1 servers"))
+        const active = compactInFlight.get(sessionID)
+        if (active) return awaitWithSignal(active, signal)
+        const pending = request<void>(
           config,
           `/session/${sessionID}/summarize`,
           {
             method: "POST",
             body: JSON.stringify({ providerID: model.providerID, modelID: model.modelID }),
+            signal,
           },
           COMPACT_TIMEOUT_MS,
-        )
+        ).finally(() => {
+          compactInFlight.delete(sessionID)
+        })
+        compactInFlight.set(sessionID, pending)
+        return pending
       },
 
       abort: (sessionID: string) => request<boolean>(config, `/session/${sessionID}/abort`, { method: "POST" }),

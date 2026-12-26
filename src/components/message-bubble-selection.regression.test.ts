@@ -98,8 +98,8 @@ test("the session screen gates the /compact command on the running round", () =>
   assert.match(src, /deriveCompaction\(messages, compactionIDs,/)
   // While a round is running, the builtin compact entry is marked disabled and
   // the handler refuses to fire a second round.
-  assert.match(src, /c\.trigger === "compact" \? \{ \.\.\.c, disabled: compaction\.anyRunning \} : c/)
-  assert.match(src, /if \(compaction\.anyRunning\) return/)
+  assert.match(src, /c\.trigger === "compact" \? \{ \.\.\.c, disabled: compactBusy \} : c/)
+  assert.match(src, /if \(compactBusy \|\| compactInFlightRef\.current\) return/)
   // A stuck round must not show "running" forever when the status is unknown
   // (disconnects clear it and an idle server never re-emits it): probe the
   // tail and record idle only when the server confirms it.

@@ -2,8 +2,10 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   ResponseTooLargeError,
+  RequestTimeoutError,
   cappedBodyChunks,
   fastPageBodyMax,
+  isRequestCancelled,
   peekBody,
   readFallbackText,
   readTextCapped,
@@ -109,10 +111,46 @@ test("withGuardedFetch timer spans body consumption (slow body times out)", asyn
       await new Promise((r) => setTimeout(r, 200))
       return res.status
     }),
-    /Request timed out after 30ms/,
+    (err: unknown) => err instanceof RequestTimeoutError && /Request timed out after 30ms/.test(err.message),
   )
   const ok = await withGuardedFetch("http://x/", {}, 1000, async (res) => res.status)
   assert.equal(ok, 200)
+})
+
+test("withGuardedFetch aborts in-flight calls when the parent signal aborts", async () => {
+  let dials = 0
+  setGuardedFetchImpl(async () => {
+    dials++
+    return new Promise<Response>(() => {})
+  })
+  const controller = new AbortController()
+  const pending = withGuardedFetch("http://x/", { signal: controller.signal }, 1000, async (res) => res.status)
+  controller.abort()
+  await assert.rejects(pending, /Request aborted/)
+  assert.equal(dials, 1)
+
+  const preAborted = new AbortController()
+  preAborted.abort()
+  let preDials = 0
+  setGuardedFetchImpl(async () => {
+    preDials++
+    return fakeResponse("body")
+  })
+  await assert.rejects(
+    withGuardedFetch("http://x/", { signal: preAborted.signal }, 1000, async (res) => res.status),
+    /Request aborted/,
+  )
+  assert.equal(preDials, 0)
+})
+
+test("isRequestCancelled recognizes only client-side abort errors", () => {
+  assert.equal(isRequestCancelled(new Error("Request aborted")), true)
+  const abort = new Error("native abort")
+  abort.name = "AbortError"
+  assert.equal(isRequestCancelled(abort), true)
+  assert.equal(isRequestCancelled(new Error("Request timed out after 30ms")), false)
+  assert.equal(isRequestCancelled(new RequestTimeoutError(30)), false)
+  assert.equal(isRequestCancelled("Request aborted"), false)
 })
 
 test("withGuardedFetch retries a GET on transport chunk loss (malformed parse)", async () => {
