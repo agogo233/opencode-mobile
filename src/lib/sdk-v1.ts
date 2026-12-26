@@ -37,7 +37,7 @@ import {
 import { parsePageBodyFast } from "./page-fast-path"
 import { normalizeErrorField } from "./error-text"
 import { capMessageInfo, capMessageWithParts, capPart, type PartTruncationInfo } from "./part-caps"
-import { enforcePageBudget, toCarrier } from "./message-merge"
+import { createPageBudgetMeter, enforcePageBudget, toCarrier } from "./message-merge"
 
 export { ApiAuthError, isAuthError } from "./api-error"
 
@@ -393,6 +393,15 @@ async function fetchMessageRows(
       }
       const rows: MessageWithParts[] = []
       const shapedRows: MessageWithParts[] = []
+      const budget = createPageBudgetMeter()
+      // Enforce once the accumulated retained size crosses the page budget
+      // (and once at page end): bounded streaming without an O(n²) rescan
+      // after every row.
+      const finalizeShaped = () => {
+        const capped = enforcePageBudget(shapedRows as never, opts?.target?.messageID) as unknown as MessageWithParts[]
+        shapedRows.splice(0, shapedRows.length, ...capped)
+        budget.reset(shapedRows)
+      }
       let newest: V1RowsResult["newest"] = null
       let oldest: V1RowsResult["oldest"] = null
       // Shape one row exactly the way the streaming parser's onMessageRow
@@ -416,9 +425,8 @@ async function fetchMessageRows(
           targetPartID: isTarget ? opts?.target?.partID : undefined,
         })
         shapedRows.push(shaped)
-        const capped = enforcePageBudget(shapedRows as never, opts?.target?.messageID) as unknown as MessageWithParts[]
-        shapedRows.splice(0, shapedRows.length, ...capped)
         rows.push(shaped)
+        if (budget.add(shaped)) finalizeShaped()
       }
       // Bounded small-body fast path: native JSON.parse under the peek
       // bound, then the shared shape + page-cap pipeline above (retention
@@ -428,6 +436,7 @@ async function fetchMessageRows(
       if (peek && peek.kind === "small") {
         const { rows: rawRows } = parsePageBodyFast(peek.text)
         for (const rawRow of rawRows) shapePageRow(rawRow)
+        finalizeShaped()
         const cappedById = new Map(shapedRows.map((r) => [r.info.id, r]))
         const out = rows.map((r) => cappedById.get(r.info.id) ?? r)
         return { rows: out, headers: response.headers, rowCount: rawRows.length, bytesRead: peek.bytesRead, newest, oldest }
@@ -439,6 +448,7 @@ async function fetchMessageRows(
           shapePageRow(row, trunc)
         },
       })
+      finalizeShaped()
       // Fold page-ladder results back into row order (carriers untouched).
       const cappedById = new Map(shapedRows.map((r) => [r.info.id, r]))
       const out = rows.map((r) => cappedById.get(r.info.id) ?? r)
@@ -824,7 +834,7 @@ export function createV1Client(config: ClientConfig) {
           // page pushes cumulative scanned bytes past 64 MiB — the
           // 100 MiB part case §2.4 exists for — was already read and
           // target-shaped by fetchMessageRows (3 MiB head + 1 MiB
-          // tail, enforcePageBudget per row); returning not-found
+          // tail, enforcePageBudget per page); returning not-found
           // here made v1 Load full uncommittable for exactly those
           // parts. Retained bytes stay bounded by that shaping and
           // by planHydrate's store enforcement on commit.

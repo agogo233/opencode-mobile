@@ -3,7 +3,6 @@ import { Stack, router } from "expo-router"
 import { StatusBar } from "expo-status-bar"
 import { useColorScheme, View, Text, ActivityIndicator, AppState, StyleSheet } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
-import { BottomSheetModalProvider } from "@gorhom/bottom-sheet"
 import { I18nextProvider, useTranslation } from "react-i18next"
 import { KeyboardProvider } from "react-native-keyboard-controller"
 import i18n from "../src/lib/i18n/config"
@@ -165,51 +164,49 @@ function RootLayout() {
       <I18nextProvider i18n={i18n}>
         <GestureHandlerRootView style={{ flex: 1 }}>
           <KeyboardProvider>
-            <BottomSheetModalProvider>
-              <AuthGate>
-                <View style={styles.flex}>
-                  <TailscaleConnectingBanner />
-                  <Stack
-                    screenOptions={{
-                      headerStyle: {
-                        backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
-                      },
-                      headerTintColor: isDark ? "#ffffff" : "#0a0a0a",
-                      contentStyle: {
-                        backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
-                      },
+            <AuthGate>
+              <View style={styles.flex}>
+                <TailscaleConnectingBanner />
+                <Stack
+                  screenOptions={{
+                    headerStyle: {
+                      backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
+                    },
+                    headerTintColor: isDark ? "#ffffff" : "#0a0a0a",
+                    contentStyle: {
+                      backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
+                    },
+                  }}
+                >
+                  <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                  <Stack.Screen
+                    name="session/[id]"
+                    options={{
+                      title: t("session.titleFallback"),
+                      presentation: "card",
                     }}
-                  >
-                    <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                    <Stack.Screen
-                      name="session/[id]"
-                      options={{
-                        title: t("session.titleFallback"),
-                        presentation: "card",
-                      }}
-                    />
-                    <Stack.Screen
-                      name="connection/add"
-                      options={{
-                        title: t("nav.addConnectionTitle"),
-                        presentation: "modal",
-                      }}
-                    />
-                    <Stack.Screen
-                      name="connection/[id]"
-                      options={{
-                        title: t("nav.editConnectionTitle"),
-                        presentation: "modal",
-                      }}
-                    />
-                    <Stack.Screen name="file-browser" options={{ title: t("fileBrowser.title") }} />
-                    <Stack.Screen name="file-preview" options={{ title: t("filePreview.title") }} />
-                    <Stack.Screen name="settings/tailscale" options={{ title: t("settings.tailscale.page.title") }} />
-                  </Stack>
-                </View>
-                <StatusBar style={isDark ? "light" : "dark"} />
-              </AuthGate>
-            </BottomSheetModalProvider>
+                  />
+                  <Stack.Screen
+                    name="connection/add"
+                    options={{
+                      title: t("nav.addConnectionTitle"),
+                      presentation: "modal",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="connection/[id]"
+                    options={{
+                      title: t("nav.editConnectionTitle"),
+                      presentation: "modal",
+                    }}
+                  />
+                  <Stack.Screen name="file-browser" options={{ title: t("fileBrowser.title") }} />
+                  <Stack.Screen name="file-preview" options={{ title: t("filePreview.title") }} />
+                  <Stack.Screen name="settings/tailscale" options={{ title: t("settings.tailscale.page.title") }} />
+                </Stack>
+              </View>
+              <StatusBar style={isDark ? "light" : "dark"} />
+            </AuthGate>
           </KeyboardProvider>
         </GestureHandlerRootView>
       </I18nextProvider>

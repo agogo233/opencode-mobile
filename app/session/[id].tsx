@@ -2216,6 +2216,9 @@ export default function SessionScreen() {
             // with the #331 mounted-window bound below (windowSize 7):
             // the tighter batch (5) replaces #331's 10.
             maxToRenderPerBatch={5}
+            // Match the first mount batch to the bounded batch size instead
+            // of RN's default 10 heavy bubbles on first open.
+            initialNumToRender={5}
             onEndReached={handleLoadMore}
             onEndReachedThreshold={0.5}
             // Bounded mounted window (#331): the default 21-viewport

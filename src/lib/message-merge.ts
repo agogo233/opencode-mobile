@@ -625,6 +625,46 @@ export function enforcePageBudget(rows: MessageWithParts[], targetID?: string): 
   }))
 }
 
+/** Tracks accumulated retained size so streamed pages only re-run the page
+ *  budget when it is actually exceeded, instead of after every row. */
+export interface PageBudgetMeter {
+  add(row: MessageWithParts): boolean
+  reset(rows: MessageWithParts[]): void
+}
+
+export function createPageBudgetMeter(): PageBudgetMeter {
+  let chars = 0
+  let nodes = 0
+  let parts = 0
+  const measure = (row: MessageWithParts) => {
+    let c = infoRetainedChars(row.info)
+    let n = infoRetainedNodes(row.info)
+    for (const p of row.parts) {
+      c += partRetainedChars(p)
+      n += partRetainedNodes(p)
+    }
+    return { chars: c, nodes: n, parts: row.parts.length }
+  }
+  const addMeasured = (row: MessageWithParts) => {
+    const m = measure(row)
+    chars += m.chars
+    nodes += m.nodes
+    parts += m.parts
+  }
+  return {
+    add: (row) => {
+      addMeasured(row)
+      return chars > PAGE_CHAR_CAP || nodes > PAGE_NODE_CAP || parts > PAGE_PARTS_CAP
+    },
+    reset: (rows) => {
+      chars = 0
+      nodes = 0
+      parts = 0
+      for (const row of rows) addMeasured(row)
+    },
+  }
+}
+
 /** v1 fallback carrier (#331 §4): id+time only, never store-counted. */
 export function toCarrier(row: MessageWithParts, sessionID: string): MessageWithParts {
   return {

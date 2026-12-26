@@ -28,7 +28,7 @@ import {
   withGuardedFetch,
 } from "./guarded-fetch"
 import { parsePageBodyFast } from "./page-fast-path"
-import { enforcePageBudget } from "./message-merge"
+import { createPageBudgetMeter, enforcePageBudget } from "./message-merge"
 import { apiErrorFor, isAuthError, isAuthStatus } from "./api-error"
 import { loadSessionList } from "./session-list"
 import type { FileRoot } from "./file-roots"
@@ -473,6 +473,16 @@ function createV2Client(config: ClientConfig) {
           throw isAuthStatus(response.status) ? apiErrorFor(response.status, message) : new ApiError(response.status, message)
         }
         const rows: MessageWithParts[] = []
+        const budget = createPageBudgetMeter()
+        // Enforce the page budget as soon as the accumulated retained size
+        // crosses it (not after every row): the common under-budget page is
+        // shaped in one pass, while an oversized streamed page still stays
+        // bounded while it is being read.
+        const finalizePage = () => {
+          const capped = enforcePageBudget(rows, opts?.target?.messageID)
+          rows.splice(0, rows.length, ...capped)
+          budget.reset(rows)
+        }
         let anchorFound = !opts?.anchorID
         let newest: RawPageResult["newest"] = null
         let oldest: RawPageResult["oldest"] = null
@@ -498,8 +508,7 @@ function createV2Client(config: ClientConfig) {
           })
           if (shaped) {
             rows.push(shaped)
-            const capped = enforcePageBudget(rows, opts?.target?.messageID)
-            rows.splice(0, rows.length, ...capped)
+            if (budget.add(shaped)) finalizePage()
           }
         }
         // Bounded small-body fast path: native JSON.parse under the peek
@@ -511,6 +520,7 @@ function createV2Client(config: ClientConfig) {
         if (peek && peek.kind === "small") {
           const { rows: rawRows, cursor: nextCursor } = parsePageBodyFast(peek.text)
           for (const rawRow of rawRows) shapePageRow(rawRow)
+          finalizePage()
           return {
             rows,
             nextCursor,
@@ -528,6 +538,7 @@ function createV2Client(config: ClientConfig) {
             shapePageRow(row, trunc)
           },
         })
+        finalizePage()
         const cursor = (result.value as { cursor?: { next?: string | null } } | null)?.cursor
         return {
           rows,
