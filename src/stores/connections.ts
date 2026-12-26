@@ -44,6 +44,9 @@ const SWITCH_BUILD_TIMEOUT_MS = 20_000
 // rebuild bumps it; only the LATEST switch may publish its client, so rapid
 // A->B->A taps can't let an earlier slow build clobber the newer selection.
 let switchSeq = 0
+// One transport re-probe at a time: concurrent calls would race on the same
+// live connection record (resolveApi mutates it) and both publish clients.
+let reprobeInFlight = false
 
 // Reject once `ms` elapses without the promise settling, leaving the
 // underlying work running. Used only to bound the UI-facing wait.
@@ -967,6 +970,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     if (get().isLoading || get().switching) return
     const active = get().activeConnection
     if (active?.type !== "tailscale") return
+    const seq = switchSeq
     set({ tailscaleConnecting: true })
     try {
       const ts = useTailscale.getState()
@@ -977,19 +981,27 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       // the (now connected) node, so the fresh client points at a live port.
       const baseUrl = await resolveBaseUrl(active)
       const current = get().connections.find((c) => c.id === active.id)
-      if (!current || current.url !== active.url || current.directory !== active.directory) return
+      if (
+        !current ||
+        seq !== switchSeq ||
+        get().isLoading ||
+        get().switching ||
+        current.url !== active.url ||
+        current.directory !== active.directory ||
+        current.username !== active.username
+      ) {
+        return
+      }
       const { api, resolved } = await resolveApi(current, auth, baseUrl)
+      if (seq !== switchSeq || get().isLoading || get().switching) return
       const built = buildClient(baseUrl, current.directory, auth, api)
       if (resolved) {
-        const raw = await SecureStore.getItemAsync(CONNECTIONS_KEY)
-        const latest: ServerConnection[] = raw ? JSON.parse(raw) : get().connections
-        const idx = latest.findIndex((c) => c.id === current.id)
-        if (idx >= 0) {
-          latest[idx] = { ...latest[idx], api: current.api, serverVersion: current.serverVersion }
-          await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(latest))
-        }
+        await persistProbeFields(
+          current,
+          () => seq === switchSeq && !get().isLoading && !get().switching && get().activeConnection?.id === active.id,
+        )
       }
-      if (get().activeConnection?.id !== active.id) return
+      if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
       set({
         client: built.client,
         clientBase: built.base,
@@ -998,21 +1010,24 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         tailscaleConnecting: false,
       })
     } catch (error) {
-      if (get().activeConnection?.id !== active.id) return
+      if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
       // A transient node restart (network switch, background recovery) kills
       // the loopback target before the rebuild below reopens it. Wait for the
       // node to come back once instead of dropping the client and stranding
       // the SSE stream; the tailscale connected-edge rebuild covers the rest.
       if (error instanceof TailscaleUnavailableError) {
         const status = await tailscaleNative()?.status().catch(() => null)
+        if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
         if (shouldAwaitNodeRetry(status?.phase)) {
           set({ tailscaleConnecting: true, error: null })
           const connected = await useTailscale.getState().waitForConnected(NODE_CONNECT_WAIT_MS)
-          if (connected && get().activeConnection?.id === active.id && !get().switching) {
+          if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
+          if (connected && !get().switching) {
             return void get().reconnectActiveTailscaleClient()
           }
         }
       }
+      if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
       set({
         client: null,
         clientBase: null,
@@ -1032,13 +1047,20 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     if (get().isLoading || get().switching) return
     const active = get().activeConnection
     if (!active) return
+    if (reprobeInFlight) return
+    reprobeInFlight = true
+    const seq = switchSeq
+    const matchesActive = (c: ServerConnection | undefined): c is ServerConnection =>
+      !!c && c.url === active.url && c.directory === active.directory && c.username === active.username
     try {
       const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`)
       const auth = buildAuth(active.username, password)
       const baseUrl = await resolveBaseUrl(active)
       const current = get().connections.find((c) => c.id === active.id)
-      if (!current || current.url !== active.url || current.directory !== active.directory) return
+      if (!matchesActive(current) || seq !== switchSeq || get().isLoading || get().switching) return
       const prevApi = current.api
+      const prevVersion = current.serverVersion
+      const previousBase = get().clientBase
       const { api, resolved } = await resolveApi(current, auth, baseUrl, true)
       // Only republish when the probe actually classified the server. A probe
       // that failed (server down, blip) must keep the current client — the
@@ -1047,28 +1069,57 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       // even when the re-probe failed, and republishing on it would churn the
       // SSE stream during an outage for no transport improvement.
       if (!resolved) return
-      if (get().activeConnection?.id !== active.id) return
-      const built = buildClient(baseUrl, current.directory, auth, api)
-      // Publish first (SSE starts off the client reference), metadata lands
-      // behind it, same split as the cold-start path (#189).
-      set({ client: built.client, clientBase: built.base, currentProject: null, serverHome: null })
-      void fetchMetadataBehind(built.client, () => get().client === built.client, (proj, home) =>
-        set({ currentProject: proj, serverHome: home }),
-      )
+      if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
+      const latest = get().connections.find((c) => c.id === active.id)
+      if (!matchesActive(latest)) return
+      // Re-resolve after the probe: a relay forward may have been reopened on
+      // a new loopback port while the HTTP probes were in flight.
+      const finalBaseUrl = await resolveBaseUrl(active)
+      if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return
+      const latestAfterResolve = get().connections.find((c) => c.id === active.id)
+      if (!matchesActive(latestAfterResolve)) return
+      // A changed transport OR a changed resolved base URL (a relay forward
+      // reopened on a new loopback port) needs a fresh client. Only skip when
+      // the current client already points at the same transport and address.
+      const sameBase = finalBaseUrl === previousBase?.baseUrl && api === (previousBase?.api ?? "v2")
+      const transportChanged = api !== prevApi || !sameBase
+      const versionChanged = current.serverVersion !== prevVersion
+      if (!transportChanged && !versionChanged) return
+      let persistSeq = seq
+      if (transportChanged) {
+        // Claim a new generation before publishing so an in-flight tailscale
+        // rebuild cannot overwrite this client after us.
+        persistSeq = ++switchSeq
+        const built = buildClient(finalBaseUrl, latestAfterResolve.directory, auth, api)
+        // Publish first (SSE starts off the client reference), metadata lands
+        // behind it, same split as the cold-start path (#189).
+        set({
+          client: built.client,
+          clientBase: built.base,
+          currentProject: null,
+          serverHome: null,
+          tailscaleConnecting: false,
+        })
+        void fetchMetadataBehind(built.client, () => get().client === built.client, (proj, home) =>
+          set({ currentProject: proj, serverHome: home }),
+        )
+      }
       // The probe rewrote the live record; persist the corrected transport so
-      // the next launch doesn't reuse the stale answer.
-      if (resolved && current.api !== prevApi) {
-        const raw = await SecureStore.getItemAsync(CONNECTIONS_KEY)
-        const latest: ServerConnection[] = raw ? JSON.parse(raw) : get().connections
-        const idx = latest.findIndex((c) => c.id === current.id)
-        if (idx >= 0) {
-          latest[idx] = { ...latest[idx], api: current.api, serverVersion: current.serverVersion }
-          await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(latest))
-        }
+      // the next launch doesn't reuse the stale answer. Reuse the guarded
+      // merge helper so an edit made during the async write is never rolled
+      // back or grafted with the old server's transport.
+      if (current.api !== prevApi || current.serverVersion !== prevVersion) {
+        await persistProbeFields(current, () => {
+          if (persistSeq !== switchSeq || get().isLoading || get().switching) return false
+          if (get().activeConnection?.id !== active.id) return false
+          return matchesActive(get().connections.find((c) => c.id === active.id))
+        })
       }
     } catch {
       // Probe failed (server down, network blip): keep the current client; the
       // reconnect backoff continues as usual.
+    } finally {
+      reprobeInFlight = false
     }
   },
 }))

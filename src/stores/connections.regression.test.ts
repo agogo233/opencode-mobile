@@ -185,14 +185,64 @@ test("resolveApi reuses a v2 record but re-probes a v1 record (v1→v2 upgrade h
   assert.match(block, /return \{ api: connection\.api, resolved: false \}/, "an unclassifiable probe keeps the recorded transport instead of falling back to v2")
 })
 
-test("reprobeActiveClient re-detects the transport and republishes the client", () => {
+test("reprobeActiveClient re-detects the transport, skips no-op republishes, and rejects stale writes", () => {
   const start = src.indexOf("reprobeActiveClient: async () => {")
   assert.ok(start > 0, "the store must expose reprobeActiveClient")
   const block = src.slice(start, src.indexOf("useTailscale.subscribe", start))
+  assert.match(src, /let reprobeInFlight = false/, "re-probes must be single-flight")
+  assert.match(block, /if \(reprobeInFlight\) return/, "a concurrent re-probe must bail out")
+  assert.match(block, /finally \{\s*reprobeInFlight = false\s*\}/, "the single-flight flag must always reset")
+  assert.match(block, /const seq = switchSeq/, "capture the switch generation before awaiting")
+  assert.match(block, /const previousBase = get\(\)\.clientBase/, "snapshot the client base before probing")
   assert.match(block, /resolveApi\(current, auth, baseUrl, true\)/, "the re-probe must ignore the recorded api")
   assert.match(block, /if \(!resolved\) return/, "an unclassifiable probe keeps the current client (guard on resolved, not the recorded api)")
-  assert.match(block, /set\(\{ client: built\.client, clientBase: built\.base, currentProject: null, serverHome: null \}\)/, "republishing the client reconnects SSE via the layout effect")
-  assert.match(block, /current\.api !== prevApi/, "only a CHANGED transport is persisted")
+  assert.match(
+    block,
+    /if \(seq !== switchSeq \|\| get\(\)\.isLoading \|\| get\(\)\.switching \|\| get\(\)\.activeConnection\?\.id !== active\.id\) return/,
+    "a switch/edit during the probe must abort before republishing",
+  )
+  assert.match(block, /const finalBaseUrl = await resolveBaseUrl\(active\)/, "resolve the relay forward again after probing")
+  assert.match(
+    block,
+    /const sameBase = finalBaseUrl === previousBase\?\.baseUrl && api === \(previousBase\?\.api \?\? "v2"\)/,
+    "a defaulted v2 client must not be treated as a changed transport",
+  )
+  assert.match(block, /const transportChanged = api !== prevApi \|\| !sameBase/)
+  assert.match(block, /const versionChanged = current\.serverVersion !== prevVersion/)
+  assert.match(block, /if \(!transportChanged && !versionChanged\) return/, "only a true no-op skips both publish and persist")
+  assert.match(block, /if \(transportChanged\)/, "version-only changes must not rebuild the client")
+  assert.match(block, /persistSeq = \+\+switchSeq/, "publishing claims a new generation against in-flight rebuilds")
+  assert.match(block, /tailscaleConnecting: false/, "a successful re-probe clears any stale connecting flag")
+  assert.match(block, /persistProbeFields\(current, \(\) => \{/, "persist through the guarded merge helper")
+  assert.match(
+    block,
+    /persistSeq !== switchSeq \|\| get\(\)\.isLoading \|\| get\(\)\.switching/,
+    "the persistence guard must re-check the generation after awaits",
+  )
+  assert.match(
+    block,
+    /if \(current\.api !== prevApi \|\| current\.serverVersion !== prevVersion\)/,
+    "only a changed transport/version is persisted",
+  )
+})
+
+test("reconnectActiveTailscaleClient shares the switch generation and guarded persistence", () => {
+  const start = src.indexOf("reconnectActiveTailscaleClient: async () => {")
+  assert.ok(start > 0, "the store must expose reconnectActiveTailscaleClient")
+  const block = src.slice(start, src.indexOf("reprobeActiveClient: async () => {", start))
+  assert.match(block, /const seq = switchSeq/, "capture the switch generation before awaiting")
+  assert.match(
+    block,
+    /persistProbeFields\(\s*current,\s*\(\) => seq === switchSeq && !get\(\)\.isLoading && !get\(\)\.switching && get\(\)\.activeConnection\?\.id === active\.id,?\s*\)/,
+    "persist through the guarded helper under the same generation",
+  )
+  const guard = "if (seq !== switchSeq || get().isLoading || get().switching || get().activeConnection?.id !== active.id) return"
+  assert.ok(block.includes(guard), "a superseded rebuild must not publish")
+  assert.match(
+    block,
+    /waitForConnected\(NODE_CONNECT_WAIT_MS\)[\s\S]*?if \(seq !== switchSeq \|\| get\(\)\.isLoading \|\| get\(\)\.switching \|\| get\(\)\.activeConnection\?\.id !== active\.id\) return[\s\S]*?set\(\{\s*client: null/,
+    "the error path must re-check the generation after waitForConnected before clearing the client",
+  )
 })
 
 test("a credential edit re-detects the transport (401/HTML answers flip)", () => {
