@@ -121,6 +121,25 @@ test("detectServerApi rejects a server that answers HTML everywhere", async () =
   )
 })
 
+test("detectServerApi starts all three probes together, not serially", async () => {
+  const requested: string[] = []
+  let release: (() => void) | null = null
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const identity = detectServerApi(async (path) => {
+    requested.push(path)
+    await gate
+    if (path === "/api/info") {
+      return { status: 200, contentType: "application/json", body: JSON.stringify({ version: "1.18.32" }) }
+    }
+    return { status: 200, contentType: "text/html", body: SPA_HTML }
+  })
+  assert.deepEqual(requested.sort(), ["/api/health", "/api/info", "/global/health"], "all probes must start before any resolves")
+  release?.()
+  assert.deepEqual(await identity, { api: "v2", version: "1.18.32" })
+})
+
 test("isLegacyApi only reports v1", () => {
   assert.equal(isLegacyApi("v1"), true)
   assert.equal(isLegacyApi("v2"), false)

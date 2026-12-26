@@ -65,12 +65,30 @@ function versionFrom(body: string): string | undefined {
 /** Classify a server from the two probes. Throws when neither route answers as JSON,
  *  which means the endpoint is not an opencode server we can talk to. */
 export async function detectServerApi(probe: ProbeRequest): Promise<ServerIdentity> {
-  const info = await probe("/api/info")
+  // Fire all three probes together: a v1 server used to pay three serial
+  // round-trips (and a cold start an 8s timeout per unreachable hop) before
+  // the transport was known. They are read in the original priority order
+  // below, so classification is unchanged; each rejection is captured now so
+  // an unused probe can neither be unhandled nor delay an early answer.
+  const settle = (promise: Promise<ProbeResponse>) =>
+    promise.then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+  const infoP = settle(probe("/api/info"))
+  const healthP = settle(probe("/global/health"))
+  const apiHealthP = settle(probe("/api/health"))
+
+  const infoR = await infoP
+  if (!infoR.ok) throw infoR.error
+  const info = infoR.value
   if (isJson(info.contentType) && info.status < 300) {
     return { api: "v2", version: versionFrom(info.body) }
   }
 
-  const health = await probe("/global/health")
+  const healthR = await healthP
+  if (!healthR.ok) throw healthR.error
+  const health = healthR.value
   // A v1 health route: JSON when the server answers it open, or the same
   // 401/403 as /api/info when auth is on. A v2 never answers this path as
   // JSON or 401 — it SPA-falls-through to HTML — so either JSON or a
@@ -84,7 +102,9 @@ export async function detectServerApi(probe: ProbeRequest): Promise<ServerIdenti
   // { healthy: true } (no version field). Checked after the v1 tie-breaker:
   // a v1 401s unknown routes before the SPA fall-through, and that 401 must
   // not be read as a v2.
-  const apiHealth = await probe("/api/health")
+  const apiHealthR = await apiHealthP
+  if (!apiHealthR.ok) throw apiHealthR.error
+  const apiHealth = apiHealthR.value
   if ((isJson(apiHealth.contentType) && apiHealth.status < 300) || wantsAuth(apiHealth.status)) {
     const version = versionFrom(apiHealth.body)
     return { api: "v2", ...(version ? { version } : {}) }
