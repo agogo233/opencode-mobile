@@ -26,7 +26,11 @@ import { useConnections } from "../../src/stores/connections"
 import { useEvents } from "../../src/stores/events"
 import type BottomSheet from "@gorhom/bottom-sheet"
 import type { Session, Project } from "../../src/lib/sdk"
-import { DirectorySwitcher, DirectoryBrowserSheet } from "../../src/components/chat"
+// Import the two components used here directly instead of through the chat
+// barrel: the barrel re-exports every chat/markdown/sheet module, so the
+// sessions tab module graph pulled the whole chat stack into first paint.
+import { DirectorySwitcher } from "../../src/components/chat/DirectorySwitcher"
+import { DirectoryBrowserSheet } from "../../src/components/chat/DirectoryBrowserSheet"
 import { groupByDirectory } from "../../src/lib/session-grouping"
 import { isActive, orderActiveFirst, type ActivitySignals } from "../../src/lib/session-active"
 import { nameOf } from "../../src/lib/path-utils"
@@ -81,11 +85,9 @@ function SessionItem({
         ? t("sessionsList.active.retrying", { attempt: status.attempt })
         : statusText || t("sessionsList.active.working")
 
+  const routeParams = { id: session.id, ...(session.directory ? { directory: session.directory } : {}) }
   const onPress = () => {
-    router.push({
-      pathname: `/session/[id]`,
-      params: { id: session.id, ...(session.directory ? { directory: session.directory } : {}) },
-    })
+    router.push({ pathname: `/session/[id]`, params: routeParams })
   }
 
   const onLongPress = () => {

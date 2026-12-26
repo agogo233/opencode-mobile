@@ -25,30 +25,24 @@ import { useLocalSearchParams, useRouter, useFocusEffect, useNavigation } from "
 import { Ionicons } from "@expo/vector-icons"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTranslation } from "react-i18next"
-import * as ImagePicker from "expo-image-picker"
-import * as ImageManipulator from "expo-image-manipulator"
-import * as Clipboard from "expo-clipboard"
+import type { ImagePickerResult } from "expo-image-picker"
+import type { Action as ImageManipulatorAction } from "expo-image-manipulator"
 import type BottomSheet from "@gorhom/bottom-sheet"
-import {
-  MessageBubble,
-  MessageRow,
-  PermissionPrompt,
-  QuestionPrompt,
-  StatusIndicator,
-  SlashPopover,
-  CommandPicker,
-  MentionPopover,
-  ModelPicker,
-  AgentPicker,
-  VariantPicker,
-  ImageAttachments,
-  SessionInfo,
-  MessageTextSheet,
-  SubagentSection,
-  type SlashCommand,
-  type Attachment,
-  type MentionItem,
-} from "../../src/components/chat"
+import { MessageBubble } from "../../src/components/chat/MessageBubble"
+import { MessageRow } from "../../src/components/chat/MessageRow"
+import { PermissionPrompt } from "../../src/components/chat/PermissionPrompt"
+import { QuestionPrompt } from "../../src/components/chat/QuestionPrompt"
+import { StatusIndicator } from "../../src/components/chat/StatusIndicator"
+import { SlashPopover, type SlashCommand } from "../../src/components/chat/SlashPopover"
+import { CommandPicker } from "../../src/components/chat/CommandPicker"
+import { MentionPopover, type MentionItem } from "../../src/components/chat/MentionPopover"
+import { ModelPicker } from "../../src/components/chat/ModelPicker"
+import { AgentPicker } from "../../src/components/chat/AgentPicker"
+import { VariantPicker } from "../../src/components/chat/VariantPicker"
+import { ImageAttachments, type Attachment } from "../../src/components/chat/ImageAttachments"
+import { SessionInfo } from "../../src/components/chat/SessionInfo"
+import { MessageTextSheet } from "../../src/components/chat/MessageTextSheet"
+import { SubagentSection } from "../../src/components/chat/SubagentSection"
 import { useSessions, pageSize } from "../../src/stores/sessions"
 import { isSessionActuallyIdle } from "../../src/lib/session-status-reconcile"
 import { useShallow } from "zustand/react/shallow"
@@ -1095,7 +1089,9 @@ export default function SessionScreen() {
   // Convert any image (including HEIC/HEIF from iOS) to guaranteed JPEG bytes
   const MAX_DIMENSION = 1568 // Anthropic recommended max
   async function toJpeg(uri: string, width: number, height: number): Promise<Attachment> {
-    const actions: ImageManipulator.Action[] = []
+    // Loaded on first photo use instead of at session-screen module load.
+    const ImageManipulator = require("expo-image-manipulator") as typeof import("expo-image-manipulator")
+    const actions: ImageManipulatorAction[] = []
     if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
       const scale = MAX_DIMENSION / Math.max(width, height)
       actions.push({ resize: { width: Math.round(width * scale), height: Math.round(height * scale) } })
@@ -1116,7 +1112,8 @@ export default function SessionScreen() {
   }
 
   const pickFromLibrary = useCallback(async () => {
-    let result: ImagePicker.ImagePickerResult
+    const ImagePicker = require("expo-image-picker") as typeof import("expo-image-picker")
+    let result: ImagePickerResult
     try {
       result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
@@ -1143,12 +1140,13 @@ export default function SessionScreen() {
   }, [t])
 
   const pickFromCamera = useCallback(async () => {
+    const ImagePicker = require("expo-image-picker") as typeof import("expo-image-picker")
     const perm = await ImagePicker.requestCameraPermissionsAsync()
     if (!perm.granted) {
       Alert.alert(t("session.alerts.cameraPermissionTitle"), t("session.alerts.cameraPermissionMessage"))
       return
     }
-    let result: ImagePicker.ImagePickerResult
+    let result: ImagePickerResult
     try {
       result = await ImagePicker.launchCameraAsync({ quality: 1 })
     } catch (err) {
@@ -1168,6 +1166,7 @@ export default function SessionScreen() {
   }, [t])
 
   const pasteFromClipboard = useCallback(async () => {
+    const Clipboard = require("expo-clipboard") as typeof import("expo-clipboard")
     // Try image first
     const hasImage = await Clipboard.hasImageAsync()
     if (hasImage) {
@@ -1711,6 +1710,7 @@ export default function SessionScreen() {
   // Copy helper for the error banners (#214 AF-4): copy the full error
   // text to the clipboard and confirm with a toast.
   const copyTextWithToast = useCallback(async (text: string) => {
+    const Clipboard = require("expo-clipboard") as typeof import("expo-clipboard")
     await Clipboard.setStringAsync(text)
     if (Platform.OS === "android") ToastAndroid.show(t("session.actions.copied"), ToastAndroid.SHORT)
   }, [t])
