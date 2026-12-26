@@ -602,6 +602,11 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       return
     }
 
+    // A newer switch started while we were building — discard this build
+    // BEFORE persisting, or this stale build would overwrite the newer
+    // selection on disk even though memory keeps the newer one.
+    if (seq !== switchSeq) return
+
     // Update last connected time and persist the (re-probed) connection once.
     active.lastConnected = Date.now()
     try {
@@ -610,8 +615,8 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       if (seq === switchSeq) set({ switching: false, switchingId: null, tailscaleConnecting: false })
       throw error
     }
-
-    // A newer switch started while we were building — discard this build.
+    // A newer switch may have started while the persist awaited — re-check
+    // before publishing so the stale build can't overwrite the new state.
     if (seq !== switchSeq) return
     if (active.type !== "tailscale") void useTailscale.getState().releaseForward()
     set({
@@ -789,6 +794,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         const auth = buildAuth(active.username, storedPassword)
         const { api, resolved } = await resolveApi(active, auth, baseUrl)
         const built = buildClient(baseUrl, active.directory, auth, api)
+        if (seq !== switchSeq) return
         if (resolved) await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
         if (seq !== switchSeq) return
         set({

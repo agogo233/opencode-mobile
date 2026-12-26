@@ -114,6 +114,37 @@ test("client builds flag tailscaleConnecting while the node starts", () => {
   assert.match(setBlock, /switchingId: id,/, "setActiveConnection must record which connection is switching")
 })
 
+test("a superseded switch discards before persisting and again before publishing", () => {
+  const setStart = src.indexOf("setActiveConnection: async")
+  const setBlock = src.slice(setStart, src.indexOf("testConnection:", setStart))
+  const setGuard = setBlock.indexOf("if (seq !== switchSeq) return")
+  const setPersist = setBlock.indexOf("SecureStore.setItemAsync(CONNECTIONS_KEY")
+  const setPublish = setBlock.indexOf("useTailscale.getState().releaseForward()")
+  assert.ok(setStart > 0 && setPersist > 0 && setPublish > 0, "anchors must resolve")
+  assert.ok(setGuard > 0, "setActiveConnection must check the generation")
+  assert.ok(setGuard < setPersist, "the generation check must precede persisting the selection")
+  const setGuards = [...setBlock.matchAll(/if \(seq !== switchSeq\) return/g)].map((m) => m.index ?? -1)
+  assert.ok(setGuards.length >= 2, "must also re-check the generation after the persist await")
+  assert.ok(
+    setGuards.some((at) => at > setPersist && at < setPublish),
+    "the post-persist guard must sit before publishing state",
+  )
+
+  const updStart = src.indexOf("updateConnection: async (id, updates, password) => {")
+  const updEnd = src.indexOf("refreshProject:", updStart)
+  assert.ok(updStart > 0 && updEnd > updStart, "updateConnection anchors must resolve")
+  const updBlock = src.slice(updStart, updEnd)
+  const updPersist = updBlock.indexOf("if (resolved) await SecureStore.setItemAsync(CONNECTIONS_KEY")
+  const updPublish = updBlock.indexOf("set({", updPersist)
+  assert.ok(updPersist > 0 && updPublish > updPersist, "updateConnection persist/publish anchors must resolve")
+  const updGuards = [...updBlock.matchAll(/if \(seq !== switchSeq\) return/g)].map((m) => m.index ?? -1)
+  assert.ok(updGuards.some((at) => at < updPersist), "the generation check must precede persisting the re-probed record")
+  assert.ok(
+    updGuards.some((at) => at > updPersist && at < updPublish),
+    "must also re-check the generation after the persist await",
+  )
+})
+
 test("the active tailscale client is rebuilt when the node comes back", () => {
   // Guards keep the rebuild a no-op during cold start (loadConnections owns
   // that) and for non-tailscale actives; it only fires on the connected edge.
