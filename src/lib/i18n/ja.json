@@ -743,7 +743,8 @@
     "tailscaleUnavailable": "Tailscale が接続されていません。接続前に 設定 → Tailscale でノードを起動してください。",
     "authInitFailed": "認証の初期化に失敗しました",
     "authFailed": "認証に失敗しました",
-    "authError": "認証エラー"
+    "authError": "認証エラー",
+    "switching": "接続を切り替え中です。少し待ってから再試行してください。"
   },
   "fileBrowser": {
     "title": "ファイル",

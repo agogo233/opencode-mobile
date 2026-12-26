@@ -1198,9 +1198,20 @@ export default function SessionScreen() {
   // --- Send ---
   const handleSend = async () => {
     if (!input.trim() && attachments.length === 0) return
+    if (switching) {
+      Alert.alert(t("session.alerts.sendFailedTitle"), t("session.alerts.sendFailedMessage"))
+      return
+    }
     const authenticated = await authenticateForMessage()
     if (!authenticated) {
       Alert.alert(t("session.alerts.authRequiredTitle"), t("session.alerts.authRequiredMessage"))
+      return
+    }
+    // Re-check live switching state after the auth await: the biometric sheet
+    // can outlive a switch that began while it was open, and the closure value
+    // above is from the previous render.
+    if (useConnections.getState().switching) {
+      Alert.alert(t("session.alerts.sendFailedTitle"), t("session.alerts.sendFailedMessage"))
       return
     }
 
@@ -1222,7 +1233,12 @@ export default function SessionScreen() {
             agent,
             model: model ? `${model.providerID}/${model.modelID}` : undefined,
           })
-          .catch((err) => console.error("Command failed:", err))
+          .catch((err) => {
+            console.error("Command failed:", err)
+            setInput((prev) => (prev ? prev : text))
+            setAttachments((prev) => (prev.length ? prev : files))
+            Alert.alert(t("session.alerts.sendFailedTitle"), t("session.alerts.sendFailedMessage"))
+          })
         return
       }
     }
@@ -2463,7 +2479,7 @@ export default function SessionScreen() {
             )}
             {/* Send button: when there's input */}
             {!speech.listening && (input.trim() || attachments.length > 0) && (
-              <TouchableOpacity style={s.sendBtn} onPress={handleSend} testID="chat-send-button">
+              <TouchableOpacity style={s.sendBtn} onPress={handleSend} testID="chat-send-button" disabled={switching}>
                 <Ionicons name="send" size={20} color="#ffffff" />
               </TouchableOpacity>
             )}

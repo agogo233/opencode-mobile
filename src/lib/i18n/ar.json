@@ -743,7 +743,8 @@
     "tailscaleUnavailable": "Tailscale غير متصل. ابدأه من الإعدادات ← Tailscale قبل الاتصال.",
     "authInitFailed": "فشل تهيئة المصادقة",
     "authFailed": "فشلت المصادقة",
-    "authError": "خطأ في المصادقة"
+    "authError": "خطأ في المصادقة",
+    "switching": "جارٍ تبديل الاتصال — انتظر لحظة ثم حاول مرة أخرى."
   },
   "fileBrowser": {
     "title": "الملفات",

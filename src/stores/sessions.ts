@@ -585,12 +585,12 @@ export const useSessions = create<SessionsState>((set, get) => ({
   },
 
   sendMessage: async (text, model, agent, files, variant) => {
-    if (isSwitching()) return
+    if (isSwitching()) throw new Error("errors.switching")
     const client = clientFor(get().currentSession?.directory)
     const session = get().currentSession
     if (!client || !session) {
       set({ error: "errors.noActiveSession" })
-      return
+      throw new Error("errors.noActiveSession")
     }
 
     // Drop an agent name that isn't part of this project's catalog (stale

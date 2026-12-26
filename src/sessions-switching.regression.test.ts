@@ -21,6 +21,30 @@ test("session actions no-op while the connection is switching", () => {
   assert.match(store, /if \(connState\.switching\) return null/, "createSession must skip while switching")
 })
 
+test("sending while switching rejects instead of silently dropping the draft", () => {
+  // Returning would resolve like a successful send, so the composer's catch
+  // (which restores text/attachments) never ran and the user's draft was
+  // lost without feedback.
+  assert.match(store, /sendMessage: async[^\n]*\{\s*\n\s*if \(isSwitching\(\)\) throw new Error\("errors\.switching"\)/, "sendMessage must reject while switching")
+})
+
+test("the composer keeps the draft and refuses to clear input while switching", () => {
+  const start = screen.indexOf("const handleSend = async () => {")
+  const block = screen.slice(start, screen.indexOf("// Debounce:", start))
+  const auth = block.indexOf("await authenticateForMessage()")
+  const liveGuard = block.indexOf("useConnections.getState().switching")
+  const clear = block.indexOf('setInput("")')
+  assert.ok(block.includes("if (switching)"), "handleSend must guard on switching")
+  assert.ok(liveGuard > auth, "handleSend must re-check the live switching state after auth")
+  assert.ok(clear > liveGuard, "the switching guard must run before the composer is cleared")
+  assert.match(block, /\.catch\(\(err\) => \{\s*console\.error\("Command failed:", err\)\s*setInput\(\(prev\) => \(prev \? prev : text\)\)/, "a failed slash command must restore the draft")
+  assert.match(screen, /testID="chat-send-button"[^>]*disabled=\{switching\}/, "the send button must be disabled while switching")
+})
+
+test("sendMessage rejects when there is no client/session instead of dropping the draft", () => {
+  assert.match(store, /if \(!client \|\| !session\) \{\s*set\(\{ error: "errors\.noActiveSession" \}\)\s*throw new Error\("errors\.noActiveSession"\)/, "no-active-session must reject so the composer restores the draft")
+})
+
 test("the session screen re-selects when the client is republished after a switch", () => {
   assert.match(
     screen,

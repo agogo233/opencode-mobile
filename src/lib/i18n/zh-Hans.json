@@ -743,7 +743,8 @@
     "tailscaleUnavailable": "Tailscale 未连接。请先在 设置 → Tailscale 中启动节点。",
     "authInitFailed": "初始化身份验证失败",
     "authFailed": "身份验证失败",
-    "authError": "身份验证出错"
+    "authError": "身份验证出错",
+    "switching": "正在切换连接，请稍候再试。"
   },
   "fileBrowser": {
     "title": "文件",

@@ -743,7 +743,8 @@
     "tailscaleUnavailable": "Tailscale is not connected. Start it in Settings → Tailscale before connecting.",
     "authInitFailed": "Failed to initialize authentication",
     "authFailed": "Authentication failed",
-    "authError": "Authentication error"
+    "authError": "Authentication error",
+    "switching": "Connection is switching — wait a moment and try again."
   },
   "fileBrowser": {
     "title": "Files",
