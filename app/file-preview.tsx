@@ -25,8 +25,8 @@ export default function FilePreview() {
   const { path: filePath, dir } = useLocalSearchParams<{ path?: string; dir?: string }>()
   const { t } = useTranslation()
   const isDark = useColorScheme() === "dark"
-  const { client, clientForDirectory } = useConnections(
-    useShallow((s) => ({ client: s.client, clientForDirectory: s.clientForDirectory })),
+  const { client, clientForDirectory, switching } = useConnections(
+    useShallow((s) => ({ client: s.client, clientForDirectory: s.clientForDirectory, switching: s.switching })),
   )
 
   const [content, setContent] = useState<string | null>(null)
@@ -47,6 +47,11 @@ export default function FilePreview() {
     if (!filePath) return
     const c = (parent ? clientForDirectory(parent) : null) || client
     if (!c) {
+      if (switching) {
+        setLoading(true)
+        setError(null)
+        return
+      }
       setError(t("filePreview.readFailed"))
       setLoading(false)
       return
@@ -71,7 +76,7 @@ export default function FilePreview() {
     return () => {
       cancel = true
     }
-  }, [filePath, parent, client, clientForDirectory, t])
+  }, [filePath, parent, client, clientForDirectory, switching, t])
 
   const truncated = content !== null && content.length > MAX_PREVIEW_CHARS
   const display = truncated ? content.slice(0, MAX_PREVIEW_CHARS) : content

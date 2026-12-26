@@ -35,13 +35,14 @@ export default function FileBrowser() {
   const { dir, fallback } = useLocalSearchParams<{ dir?: string; fallback?: string }>()
   const { t } = useTranslation()
   const isDark = useColorScheme() === "dark"
-  const { client, clientForDirectory, activeConnection, currentProject, serverHome } = useConnections(
+  const { client, clientForDirectory, activeConnection, currentProject, serverHome, switching } = useConnections(
     useShallow((s) => ({
       client: s.client,
       clientForDirectory: s.clientForDirectory,
       activeConnection: s.activeConnection,
       currentProject: s.currentProject,
       serverHome: s.serverHome,
+      switching: s.switching,
     })),
   )
 
@@ -59,12 +60,24 @@ export default function FileBrowser() {
   useEffect(() => {
     const target = browseDir
     if (!target) {
+      if (switching) {
+        setLoading(true)
+        setError(null)
+        return
+      }
       setLoading(false)
       setError(t("fileBrowser.noConnection"))
       return
     }
     const c = clientForDirectory(target) || client
     if (!c) {
+      // A cold-start/connection switch builds the client in the background;
+      // stay in the loading state instead of flashing "no connection".
+      if (switching) {
+        setLoading(true)
+        setError(null)
+        return
+      }
       setLoading(false)
       setError(t("fileBrowser.noConnection"))
       return
@@ -101,7 +114,7 @@ export default function FileBrowser() {
       .catch(() => {
         if (token.current === cur) setStatuses(new Map())
       })
-  }, [browseDir, client, clientForDirectory, t])
+  }, [browseDir, client, clientForDirectory, switching, t])
 
   const sorted = useMemo(() => {
     const withStatus = rows.map((r) => ({ ...r, status: statuses.get(r.name) }))

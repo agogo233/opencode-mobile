@@ -216,6 +216,38 @@ async function fetchMetadataBehind(
   }
 }
 
+// Merge a freshly discovered transport answer into the LATEST stored list —
+// a whole-list write-back of a cold-start snapshot would roll back edits made
+// while the probe was in flight. Best-effort: a storage failure must not take
+// the working in-memory client down.
+async function persistProbeFields(
+  connection: ServerConnection,
+  isCurrent: () => boolean,
+): Promise<void> {
+  try {
+    const raw = await SecureStore.getItemAsync(CONNECTIONS_KEY)
+    if (!raw || !isCurrent()) return
+    const latest: ServerConnection[] = JSON.parse(raw)
+    const idx = latest.findIndex((c) => c.id === connection.id)
+    if (idx < 0) return
+    const stored = latest[idx]
+    // The record may have been edited while the probe was in flight; never
+    // graft an old transport onto a record with different connection details.
+    if (
+      stored.url !== connection.url ||
+      stored.directory !== connection.directory ||
+      stored.username !== connection.username
+    ) {
+      return
+    }
+    latest[idx] = { ...stored, api: connection.api, serverVersion: connection.serverVersion }
+    if (!isCurrent()) return
+    await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(latest))
+  } catch {
+    // Next launch simply re-probes.
+  }
+}
+
 export const useConnections = create<ConnectionsState>((set, get) => ({
   connections: [],
   activeConnection: null,
@@ -249,6 +281,9 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
       // Tailscale" indicator; the client is built in the background once the
       // loopback forward is ready.
       if (active?.type === "tailscale") {
+        // Invalidate any in-flight direct cold-start build before publishing
+        // the tailscale snapshot; it must not land on top of this state.
+        switchSeq++
         const buildTailscaleClient = async (allowNodeWait: boolean = true) => {
           try {
             // Auto-start needs the persisted identity; loadConfig may still
@@ -266,16 +301,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
             const { api, resolved } = await resolveApi(current, auth, baseUrl)
             const built = buildClient(baseUrl, current.directory, auth, api)
             if (resolved) {
-              // Merge only this connection's probe fields into the latest
-              // stored list — a whole-list write-back of the cold-start
-              // snapshot would roll back edits made while the node came up.
-              const raw = await SecureStore.getItemAsync(CONNECTIONS_KEY)
-              const latest: ServerConnection[] = raw ? JSON.parse(raw) : connections
-              const idx = latest.findIndex((c) => c.id === current.id)
-              if (idx >= 0) {
-                latest[idx] = { ...latest[idx], api: current.api, serverVersion: current.serverVersion }
-                await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(latest))
-              }
+              await persistProbeFields(current, () => {
+                const now = get().connections.find((c) => c.id === current.id)
+                return !!now && now.url === current.url && now.directory === current.directory && now.username === current.username
+              })
             }
             let project: Project | null = null
             let home: string | null = null
@@ -342,56 +371,94 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
           serverHome: null,
           recentDirectories,
           isLoading: false,
+          switching: false,
+          switchingId: null,
           tailscaleConnecting: true,
         })
         void buildTailscaleClient()
         return
       }
 
-      // Create client for active connection
-      let client: Client | null = null
-      let base: ClientBase | null = null
-      if (active) {
-        const password = await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`)
-        const auth = buildAuth(active.username, password)
-        // resolveBaseUrl() maps a Tailscale connection to its local forwarder
-        // URL (no-op for direct URLs). The resolveApi() probe stays BEFORE
-        // the publish: it chooses which client to build, so #189's split
-        // starts after the client exists.
-        const baseUrl = await resolveBaseUrl(active)
-        const { api, resolved } = await resolveApi(active, auth, baseUrl)
-        const built = buildClient(baseUrl, active.directory, auth, api)
-        client = built.client
-        base = built.base
-        // Persist a probe that was only just discovered, so the next launch
-        // picks the same transport without probing again.
-        if (resolved) await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
-      }
-
-      // Publish the client immediately — the SSE stream starts off this, and
-      // must not wait on the metadata fetches below (#189).
+      // Publish the saved selection immediately for direct connections too:
+      // first paint must not wait on the password store or a transport
+      // probe (a v1 record, or one saved before the probe existed, used to pay
+      // three serial HTTP probes before the root gate released). `switching`
+      // drives the list's loading state while the client is built behind it;
+      // the generation guard discards this build if the user switches first.
+      const seq = ++switchSeq
       set({
         connections,
         activeConnection: active,
-        client,
-        clientBase: base,
+        client: null,
+        clientBase: null,
         currentProject: null,
         serverHome: null,
         recentDirectories,
         isLoading: false,
+        switching: !!active,
+        switchingId: active?.id ?? null,
         tailscaleConnecting: false,
       })
+      if (!active) return
 
-      // Metadata fills in behind the publish, guarded so a stale response
-      // can't clobber state after a server switch mid-fetch.
-      if (active && client) {
-        const requestClient = client
-        void fetchMetadataBehind(requestClient, () => get().client === requestClient, (proj, home) =>
-          set({ currentProject: proj, serverHome: home }),
-        )
+      const buildDirectClient = async () => {
+        try {
+          const expected = { url: active.url, directory: active.directory, username: active.username }
+          const matches = (c: ServerConnection | undefined): c is ServerConnection =>
+            !!c && c.id === active.id && c.url === expected.url && c.directory === expected.directory && c.username === expected.username
+          const [password, baseUrl] = await Promise.all([
+            SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${active.id}`),
+            resolveBaseUrl(active),
+          ])
+          const current = get().connections.find((c) => c.id === active.id)
+          if (!matches(current) || seq !== switchSeq) return
+          const auth = buildAuth(current.username, password)
+          const { api, resolved } = await resolveApi(current, auth, baseUrl)
+          if (seq !== switchSeq) return
+          const latest = get().connections.find((c) => c.id === active.id)
+          if (!matches(latest)) return
+          const built = buildClient(baseUrl, latest.directory, auth, api)
+          // Persist a probe that was only just discovered, so the next launch
+          // picks the same transport without probing again.
+          if (resolved) await persistProbeFields(latest, () => seq === switchSeq)
+          if (seq !== switchSeq) return
+          set({
+            client: built.client,
+            clientBase: built.base,
+            currentProject: null,
+            serverHome: null,
+            switching: false,
+            switchingId: null,
+            tailscaleConnecting: false,
+            error: null,
+          })
+          // Metadata fills in behind the publish, guarded so a stale response
+          // can't clobber state after a server switch mid-fetch.
+          const requestClient = built.client
+          void fetchMetadataBehind(requestClient, () => get().client === requestClient, (proj, home) =>
+            set({ currentProject: proj, serverHome: home }),
+          )
+        } catch (error) {
+          if (seq !== switchSeq) return
+          set({
+            client: null,
+            clientBase: null,
+            switching: false,
+            switchingId: null,
+            tailscaleConnecting: false,
+            error: error instanceof TailscaleUnavailableError ? error.message : "errors.loadConnections",
+          })
+        }
       }
+      void buildDirectClient()
     } catch (error) {
-      set({ error: "errors.loadConnections", isLoading: false, tailscaleConnecting: false })
+      set({
+        error: "errors.loadConnections",
+        isLoading: false,
+        switching: false,
+        switchingId: null,
+        tailscaleConnecting: false,
+      })
     }
   },
 
@@ -475,6 +542,10 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
   removeConnection: async (id) => {
     const removed = get().connections.find((c) => c.id === id)
     const connections = get().connections.filter((c) => c.id !== id)
+    // Invalidate any in-flight build BEFORE touching storage: a cold-start or
+    // switch build must not persist/republish the connection being removed.
+    const wasActive = get().activeConnection?.id === id
+    if (wasActive) switchSeq++
 
     // Drop the removed server from the direct-connect allowlist so deleted
     // targets stop routing through the embedded node — unless another
@@ -491,12 +562,8 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     await SecureStore.setItemAsync(CONNECTIONS_KEY, JSON.stringify(connections))
 
     // If removing active connection, clear client
-    const wasActive = get().activeConnection?.id === id
     if (wasActive) {
-      // Invalidate any in-flight switch/rebuild for this connection: its
-      // completion would otherwise republish the just-removed connection as
-      // active, resurrecting it in the UI.
-      switchSeq++
+      // Invalidated above; clear any switching UI state before rebuilding.
       set({ switching: false, switchingId: null, tailscaleConnecting: false })
       const newActive = connections[0] || null
       if (newActive) {
@@ -715,10 +782,15 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
 
   updateConnection: async (id, updates, password) => {
     const previous = get().connections.find((c) => c.id === id)
+    // Bump before any await so an in-flight cold-start build for the active
+    // connection is discarded before it can persist/republish stale data.
+    const affectsActive = get().activeConnection?.id === id
+    const seq = affectsActive ? ++switchSeq : switchSeq
     // A credential edit can flip the probe's 401/HTML answers (an auth-enabled
     // v1 and a v2-with-auth differ by credential presence), so when the
     // effective auth changes the recorded transport is re-detected.
     const storedPassword = previous ? await SecureStore.getItemAsync(`${PASSWORDS_PREFIX}${id}`) : null
+    if (affectsActive && seq !== switchSeq) return
     const authChanged =
       String(updates.username ?? "") !== String(previous?.username ?? "") ||
       (!!password && password !== (storedPassword ?? ""))
@@ -772,9 +844,8 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     // background with the same optimistic clear + generation guard as
     // setActiveConnection so the UI shows the new values immediately and no
     // request can ride the stale client.
-    if (get().activeConnection?.id === id) {
+    if (affectsActive && get().activeConnection?.id === id && seq === switchSeq) {
       const active = connections.find((c) => c.id === id)!
-      const seq = ++switchSeq
       set({
         connections,
         activeConnection: active,
@@ -825,7 +896,7 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
         // down; the rebuilt client simply waits for the node to come back.
         if (!(error instanceof TailscaleUnavailableError)) throw error
       }
-    } else {
+    } else if (!affectsActive) {
       set({ connections })
     }
   },

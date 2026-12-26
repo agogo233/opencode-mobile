@@ -145,6 +145,25 @@ test("a superseded switch discards before persisting and again before publishing
   )
 })
 
+test("cold start publishes the saved direct connection before probing it", () => {
+  const start = src.indexOf("// Publish the saved selection immediately for direct connections too")
+  assert.ok(start > 0, "the early direct-connection publish must exist")
+  const block = src.slice(start, src.indexOf("addConnection: async", start))
+  const publish = block.indexOf("isLoading: false")
+  const buildDef = block.indexOf("const buildDirectClient = async")
+  const buildCall = block.indexOf("void buildDirectClient()")
+  const probe = block.indexOf("await resolveApi")
+  assert.ok(publish > 0 && buildDef > publish, "state must publish before the background build is defined")
+  assert.ok(buildCall > probe, "the build is started fire-and-forget after the probe code")
+  assert.doesNotMatch(block, /await buildDirectClient\(\)/, "the build must never block first paint")
+  assert.match(block, /switching: !!active,/, "the list needs a loading state while the client is built")
+  const guards = [...block.matchAll(/if \(seq !== switchSeq\) return/g)].map((m) => m.index ?? -1)
+  assert.ok(guards.length >= 2, "stale cold-start builds must be discarded before persisting and publishing")
+  const persist = block.indexOf("await persistProbeFields")
+  assert.ok(guards.some((at) => at > publish && at < persist), "guard before persisting")
+  assert.ok(guards.some((at) => at > persist), "guard before publishing the built client")
+})
+
 test("the active tailscale client is rebuilt when the node comes back", () => {
   // Guards keep the rebuild a no-op during cold start (loadConnections owns
   // that) and for non-tailscale actives; it only fires on the connected edge.
