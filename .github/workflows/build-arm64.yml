@@ -83,7 +83,7 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Typecheck & unit tests
-        run: npm run typecheck && npm test
+        run: npm run check:versions && npm run typecheck && npm test
 
       - name: Purge stale generated sources
         # The Gradle cache (restore-keys prefix fallback) can restore a

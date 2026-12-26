@@ -218,6 +218,8 @@ test("fastPageBodyMax honors the env override", () => {
   process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX = "1024"
   try {
     assert.equal(fastPageBodyMax(), 1024)
+    process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX = String(1024 * 1024 * 1024)
+    assert.equal(fastPageBodyMax(), 8 * 1024 * 1024, "an oversized override clamps to the ceiling")
   } finally {
     delete process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX
   }

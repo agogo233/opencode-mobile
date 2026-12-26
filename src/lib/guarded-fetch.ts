@@ -279,10 +279,13 @@ export async function* cappedBodyChunks(
 // still stream through the capped parser as before. Set to 0 to disable the
 // fast path.
 export const FAST_PAGE_BODY_MAX = 2 * 1024 * 1024
+// Misconfiguration guard: the env override must not be able to disable the
+// bounded slow-path protection by asking for an unbounded native parse.
+export const FAST_PAGE_BODY_CEILING = 8 * 1024 * 1024
 export function fastPageBodyMax(): number {
   try {
     const raw = Number(process.env.EXPO_PUBLIC_PAGE_FAST_PATH_MAX)
-    return Number.isFinite(raw) && raw >= 0 ? raw : FAST_PAGE_BODY_MAX
+    return Number.isFinite(raw) && raw >= 0 ? Math.min(raw, FAST_PAGE_BODY_CEILING) : FAST_PAGE_BODY_MAX
   } catch {
     return FAST_PAGE_BODY_MAX
   }
