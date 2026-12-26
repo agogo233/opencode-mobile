@@ -16,7 +16,10 @@ import { CappedParseError } from "./capped-json.ts"
 // #331 byte-bound design §6 A13/A15 (unit legs): guarded reads bound every
 // body; the null-body fallback trusts Content-Length <=8 MiB only.
 
-function fakeResponse(body: string, opts: { contentLength?: number | null; streaming?: boolean; chunkSize?: number } = {}): Response {
+function fakeResponse(
+  body: string,
+  opts: { contentLength?: number | null; streaming?: boolean; chunkSize?: number; onRelease?: () => void } = {},
+): Response {
   const bytes = new TextEncoder().encode(body)
   const headers = new Map<string, string>()
   if (opts.contentLength !== null) headers.set("content-length", String(opts.contentLength ?? bytes.byteLength))
@@ -41,7 +44,9 @@ function fakeResponse(body: string, opts: { contentLength?: number | null; strea
               cancel: async () => {
                 cancelled = true
               },
-              releaseLock: () => {},
+              releaseLock: () => {
+                opts.onRelease?.()
+              },
             }
           },
           cancel: async () => {
@@ -175,6 +180,34 @@ test("peekBody is exact at the bound (<= maxBytes stays small)", async () => {
   const peek = await peekBody(fakeResponse(body), 100)
   assert.equal(peek?.kind, "small")
   assert.equal(peek?.text, body)
+})
+
+test("peekBody decodes alternating chunks without corrupting split UTF-8", async () => {
+  const body = '{"text":"héllo 漢字 😀"}'
+  const bytes = new TextEncoder().encode(body)
+  // chunkSize 2 splits every multi-byte sequence across reads; the small
+  // path must stream-decode instead of concatenating/copying bytes first.
+  const peek = await peekBody(fakeResponse(body, { chunkSize: 2 }), 1024)
+  assert.equal(peek?.kind, "small")
+  assert.equal(peek?.text, body)
+  assert.equal(peek?.bytesRead, bytes.byteLength)
+})
+
+test("peekBody overflow releases buffered chunks + reader lock when the consumer stops early", async () => {
+  let releases = 0
+  const body = "w".repeat(600 * 1024)
+  const peek = await peekBody(
+    fakeResponse(body, { chunkSize: 100 * 1024, onRelease: () => releases++ }),
+    150 * 1024,
+  )
+  assert.equal(peek?.kind, "stream")
+  if (peek?.kind !== "stream") return
+  const gen = peek.chunks
+  const first = await gen.next()
+  assert.equal(first.done, false)
+  assert.equal(first.value?.byteLength, 100 * 1024)
+  await gen.return(undefined)
+  assert.equal(releases, 1, "the lock must be released exactly once on early exit")
 })
 
 test("peekBody over the bound hands back a generator replaying buffered + rest", async () => {

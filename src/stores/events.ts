@@ -12,16 +12,14 @@ import { errorText, isAbortedError } from "../lib/error-text"
 import { isSessionActuallyIdle, sessionLooksBusy } from "../lib/session-status-reconcile"
 import { planActivityInference } from "../lib/session-active"
 import i18n from "../lib/i18n/config"
-import { AppState } from "react-native"
 import * as Network from "expo-network"
 import { mergePendingPermissions, pendingPermissionsSame, normalizePendingPermission, normalizePermissionEvent, type PendingPermission } from "../lib/permissions"
 import { pendingQuestionsSame, type PendingQuestion } from "../lib/questions"
 import {
   createOversizeResync,
-  SSE_DIAL_TIMEOUT_MS,
   SSE_LIVENESS_EVENT_TYPE,
   SSE_OVERSIZE_DROPPED_EVENT_TYPE,
-  SSE_STALE_LIVE_MS,
+  streamNeedsReconnect,
 } from "../lib/sse"
 import type { Client, Part, Session, Message } from "../lib/sdk"
 
@@ -99,10 +97,15 @@ interface EventsState {
   // the caller was computing always win.
   setInferredActive: (map: Record<string, boolean>) => void
   // Force an immediate reconnect + full resync, bypassing the backoff loop.
-  // Called when the app returns to the foreground: Android freezes JS timers
-  // and usually kills the SSE socket while backgrounded, so the backoff
-  // timers that were scheduled never ran and the stream is stale.
+  // Network-restore entry point; reconnectNow() stays deduped and only
+  // redials when the stream is stale (see streamNeedsReconnect).
   reconnectNow: () => void
+  // Foreground entry point (single AppState listener): reconnect + resync
+  // when the stream went stale in the background, otherwise just reconcile
+  // pending prompts. Keeping this separate from app/_layout's listener and
+  // the old module-level AppState listener avoids a duplicate dirty run of
+  // the all-pending reconcile on every return to the app.
+  foregroundResume: () => void
 }
 
 let controller: AbortController | null = null
@@ -206,10 +209,22 @@ export async function refreshPending(client: Client, sessionID: string) {
 // timeouts during the resync stream). Calls during a flight set the
 // dirty flag and share one trailing re-run, mirroring
 // createOversizeResync's coalescing.
+interface PendingScope {
+  client: Client
+  sessionID: string
+}
+
 let pendingRefreshFlight: Promise<void> | null = null
 let pendingRefreshDirty = false
+// Scoped refreshes requested before the next run, keyed by session so two
+// concurrent resumes cannot overwrite each other. A trailing run triggered
+// by an unscoped call inherits the run's scopes and refetches them, because
+// the trailing wholesale global commit would otherwise wipe the scoped
+// result for a session the location-global endpoint doesn't report.
+const pendingScopes = new Map<string, PendingScope>()
 
-function refreshAllPending(): Promise<void> {
+function refreshAllPending(scope?: PendingScope): Promise<void> {
+  if (scope) pendingScopes.set(scope.sessionID, scope)
   if (pendingRefreshFlight) {
     pendingRefreshDirty = true
     return pendingRefreshFlight
@@ -218,8 +233,15 @@ function refreshAllPending(): Promise<void> {
     try {
       do {
         pendingRefreshDirty = false
-        await refreshAllPendingOnce()
-      } while (pendingRefreshDirty)
+        const runScopes = new Map(pendingScopes)
+        pendingScopes.clear()
+        await refreshAllPendingOnce([...runScopes.values()])
+        if (pendingRefreshDirty || pendingScopes.size > 0) {
+          for (const [sessionID, scope] of runScopes) {
+            if (!pendingScopes.has(sessionID)) pendingScopes.set(sessionID, scope)
+          }
+        }
+      } while (pendingRefreshDirty || pendingScopes.size > 0)
     } finally {
       pendingRefreshFlight = null
     }
@@ -227,7 +249,7 @@ function refreshAllPending(): Promise<void> {
   return pendingRefreshFlight
 }
 
-async function refreshAllPendingOnce() {
+async function refreshAllPendingOnce(scopes: PendingScope[]) {
   const connectionState = useConnections.getState()
   // Dedupe by directory, not client identity: clientForDirectory mints
   // a fresh client per call, so an identity Set holds one client per
@@ -250,21 +272,54 @@ async function refreshAllPendingOnce() {
   // event cannot leave a stale prompt behind.
   const permissions = new Map<string, PendingPermission[]>()
   const questions = new Map<string, unknown[]>()
-  await Promise.all([...clients].map(async (client) => {
-    try {
-      const [pending, pendingQuestions] = await Promise.all([client.permission.list(), client.question.list()])
-      for (const value of pending || []) {
-        const normalized = normalizePendingPermission(value)
-        if (normalized) permissions.set(normalized.sessionID, [...(permissions.get(normalized.sessionID) || []), normalized])
+  // The foreground resume also refreshes the current session through the
+  // session-scoped endpoint (v2 permission/form lists can be location
+  // independent); collect it in the same flight and apply it last so it
+  // wins for that session, instead of firing duplicate list requests and
+  // racing two setState commits.
+  const scopedResults = new Map<string, { permissions: PendingPermission[]; questions: unknown[] }>()
+  await Promise.all([
+    ...[...clients].map(async (client) => {
+      try {
+        const [pending, pendingQuestions] = await Promise.all([client.permission.list(), client.question.list()])
+        for (const value of pending || []) {
+          const normalized = normalizePendingPermission(value)
+          if (normalized) permissions.set(normalized.sessionID, [...(permissions.get(normalized.sessionID) || []), normalized])
+        }
+        for (const value of pendingQuestions || []) {
+          const sessionID = (value as { sessionID?: string })?.sessionID
+          if (sessionID) questions.set(sessionID, [...(questions.get(sessionID) || []), value])
+        }
+      } catch (err) {
+        console.warn("[Events] Failed to reconcile pending permissions:", err)
       }
-      for (const value of pendingQuestions || []) {
-        const sessionID = (value as { sessionID?: string })?.sessionID
-        if (sessionID) questions.set(sessionID, [...(questions.get(sessionID) || []), value])
-      }
-    } catch (err) {
-      console.warn("[Events] Failed to reconcile pending permissions:", err)
-    }
-  }))
+    }),
+    ...scopes.map((scope) =>
+      (async () => {
+        try {
+          const [pending, pendingQuestions] = await Promise.all([
+            scope.client.permission.list(scope.sessionID),
+            scope.client.question.list(scope.sessionID),
+          ])
+          const scopedPermissions = (pending || [])
+            .map(normalizePendingPermission)
+            .filter((p): p is PendingPermission => !!p && p.sessionID === scope.sessionID)
+          const scopedQuestions = (pendingQuestions || []).filter(
+            (q) => (q as { sessionID?: string })?.sessionID === scope.sessionID,
+          )
+          scopedResults.set(scope.sessionID, { permissions: scopedPermissions, questions: scopedQuestions })
+        } catch (err) {
+          console.warn("[Events] Failed to reconcile session pending:", err)
+        }
+      })(),
+    ),
+  ])
+  for (const [sessionID, scoped] of scopedResults) {
+    if (scoped.permissions.length) permissions.set(sessionID, scoped.permissions)
+    else permissions.delete(sessionID)
+    if (scoped.questions.length) questions.set(sessionID, scoped.questions)
+    else questions.delete(sessionID)
+  }
   useEvents.setState({
     permissions: Object.fromEntries(
       [...permissions.entries()].map(([sessionID, items]) => [sessionID, mergePendingPermissions([], items)]),
@@ -959,15 +1014,16 @@ export const useEvents = create<EventsState>((set, get) => ({
     //   (Finding 2). A stalled "connecting" with no attempt in flight still
     //   resumes (attemptInFlight is false once the loop has exited, e.g.
     //   while a reconnect is waiting out its backoff).
-    const now = Date.now()
-    if (get().transport === "live") {
-      // `live` is only set after a byte arrives, so lastByteAt is non-null
-      // here; a null is treated as fresh (no rescue) — the safe direction.
-      if (lastByteAt === null || now - lastByteAt < SSE_STALE_LIVE_MS) return
-    } else if (attemptInFlight) {
-      const parkedFor = attemptStartedAt === null ? 0 : now - attemptStartedAt
-      if (lastByteAt !== null || parkedFor <= SSE_DIAL_TIMEOUT_MS) return
-    }
+    const needsReconnect = streamNeedsReconnect(
+      {
+        transport: get().transport,
+        lastByteAt,
+        attemptInFlight,
+        attemptStartedAt,
+      },
+      Date.now(),
+    )
+    if (!needsReconnect) return
     console.log("[SSE] Resume reconnect — re-establishing event stream")
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
@@ -984,21 +1040,46 @@ export const useEvents = create<EventsState>((set, get) => ({
     // Same ordering as the in-stream reconnect path: clear stale busy flags
     // before reconciling activity against a freshly fetched list.
     void resyncBusySessions().then(() => reconcileActiveSessions())
-    // Global permission reconciliation for every client (including per-directory
-    // ones), folded into this single foreground path. Previously a module-level
-    // AppState listener also triggered refreshAllPending on every "active" —
-    // foreground recovery now funnels through reconnectNow and removes that
-    // duplicate trigger, so each resume performs exactly one reconciliation.
-    void refreshAllPending()
+    // Global + current-session permission reconciliation for every client
+    // (including per-directory ones), folded into this single foreground
+    // path. Previously a module-level AppState listener triggered another
+    // refreshAllPending on every "active" (causing a second dirty run), and
+    // refreshPending raced it with duplicate session-scoped fetches. Now
+    // foregroundResume is the only trigger and the scoped result is merged
+    // into the same flight/commit.
     const sessions = useSessions.getState()
-    if (sessions.currentSession) {
+    const session = sessions.currentSession
+    if (session) {
       scheduleRefreshMessages()
-      const session = sessions.currentSession
       const client = session.directory
         ? connState.clientForDirectory(session.directory) ?? connState.client
         : connState.client
-      if (client) void refreshPending(client, session.id)
+      if (client) void refreshAllPending({ client, sessionID: session.id })
+      else void refreshAllPending()
+    } else {
+      void refreshAllPending()
     }
+  },
+
+  foregroundResume: () => {
+    const connState = useConnections.getState()
+    if (!connState.client) return
+    const needsReconnect = streamNeedsReconnect(
+      {
+        transport: get().transport,
+        lastByteAt,
+        attemptInFlight,
+        attemptStartedAt,
+      },
+      Date.now(),
+    )
+    if (needsReconnect) {
+      get().reconnectNow()
+      return
+    }
+    // Stream still live and fresh (e.g. a transient inactive/active for the
+    // biometric prompt): no redial, just reconcile pending prompts once.
+    void refreshAllPending()
   },
 
   setInferredActive: (map) => {
@@ -1058,10 +1139,6 @@ export const useEvents = create<EventsState>((set, get) => ({
     })
   },
 }))
-
-AppState.addEventListener("change", (state) => {
-  if (state === "active") void refreshAllPending()
-})
 
 // Resume the SSE stream when the network comes back (#186). expo-network
 // reports link state, not internet reachability: `isConnected` covers

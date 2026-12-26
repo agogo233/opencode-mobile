@@ -1,6 +1,13 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { SSEParser, SSE_MAX_BUFFER_CHARS, createOversizeResync } from "./sse.ts"
+import {
+  SSEParser,
+  SSE_DIAL_TIMEOUT_MS,
+  SSE_MAX_BUFFER_CHARS,
+  SSE_STALE_LIVE_MS,
+  createOversizeResync,
+  streamNeedsReconnect,
+} from "./sse.ts"
 
 // The opencode live chat is driven by this SSE stream. The hard cases are framing:
 // events that arrive split across network reads must not be dropped or corrupted.
@@ -171,3 +178,28 @@ test("A6: hasUnterminatedLine is false while discarding (drop already reported)"
   assert.equal(p.hasUnterminatedLine, false)
 })
 
+
+// --- stream health / foreground resume boundary logic ---
+
+test("streamNeedsReconnect: live stream is fresh until the stale bound", () => {
+  const base = { transport: "live" as const, attemptInFlight: true, attemptStartedAt: 0 }
+  assert.equal(streamNeedsReconnect({ ...base, lastByteAt: 1000 }, 1000 + SSE_STALE_LIVE_MS - 1), false)
+  assert.equal(streamNeedsReconnect({ ...base, lastByteAt: 1000 }, 1000 + SSE_STALE_LIVE_MS), true)
+  assert.equal(streamNeedsReconnect({ ...base, lastByteAt: null }, 10_000_000), false, "null last byte is treated as fresh")
+})
+
+test("streamNeedsReconnect: connecting attempt is rescued only after the dial bound", () => {
+  const base = { transport: "connecting" as const, lastByteAt: null }
+  assert.equal(streamNeedsReconnect({ ...base, attemptInFlight: true, attemptStartedAt: 1000 }, 1000 + SSE_DIAL_TIMEOUT_MS), false)
+  assert.equal(streamNeedsReconnect({ ...base, attemptInFlight: true, attemptStartedAt: 1000 }, 1000 + SSE_DIAL_TIMEOUT_MS + 1), true)
+  assert.equal(streamNeedsReconnect({ ...base, attemptInFlight: true, attemptStartedAt: null }, 10_000_000), false)
+  assert.equal(streamNeedsReconnect({ ...base, attemptInFlight: true, lastByteAt: 2000, attemptStartedAt: 1000 }, 10_000_000), false)
+})
+
+test("streamNeedsReconnect: no attempt (idle/backoff) always resumes", () => {
+  assert.equal(streamNeedsReconnect({ transport: "idle", lastByteAt: null, attemptInFlight: false, attemptStartedAt: null }, 0), true)
+  assert.equal(
+    streamNeedsReconnect({ transport: "connecting", lastByteAt: null, attemptInFlight: false, attemptStartedAt: 1 }, 2),
+    true,
+  )
+})

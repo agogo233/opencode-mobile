@@ -95,13 +95,14 @@ function RootLayout() {
   // sits in the background (Doze/app standby), and the server may close idle
   // streams too. On return to foreground, re-establish the stream immediately
   // instead of waiting out the reconnect backoff (whose timers were frozen),
-  // and resync messages/permissions missed while away. reconnectNow() is
-  // idempotent, so an "active" fired by a transient "inactive" (biometric
-  // prompt, app switcher) is harmless.
+  // and resync messages/permissions missed while away. foregroundResume() is
+  // the single foreground entry point: it only redials when the stream is
+  // stale and otherwise just reconciles pending prompts, so an "active" fired
+  // by a transient "inactive" (biometric prompt, app switcher) is harmless.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
       if (next === "active" && sseStarted.current) {
-        useEvents.getState().reconnectNow()
+        useEvents.getState().foregroundResume()
         // The embedded node may have been torn down while backgrounded; pull
         // a fresh status so the disconnected banner reflects reality. Note
         // the Go side caches its phase, so this catches store/node state

@@ -320,11 +320,9 @@ export async function peekBody(response: Response, maxBytes: number = fastPageBo
       if (total > maxBytes) {
         // Overflow: replay buffered + continue on the SAME reader; the lock
         // stays held until the consumer (capped parser) finishes, released
-        // exactly once in peekedChunks' finally. Note: `buffered` then stays
-        // referenced for the whole capped parse (this fork has no native
-        // sink patch, so that is at most one extra native chunk beyond the
-        // documented bound — documented trade-off, same shape as the
-        // 256 Ki slices the parser itself carries).
+        // exactly once in peekedChunks' finally. peekedChunks drops each
+        // buffered chunk reference as it replays, so the transient buffer is
+        // not pinned for the whole capped parse.
         return { kind: "stream", chunks: peekedChunks(buffered, reader) }
       }
     }
@@ -336,28 +334,48 @@ export async function peekBody(response: Response, maxBytes: number = fastPageBo
   }
   // Small body: fully consumed, so the lock can be released right here.
   reader.releaseLock?.()
-  const bytes = new Uint8Array(total)
-  let off = 0
+  // Decode chunks incrementally instead of concatenating them into one
+  // whole-body byte buffer first: the only full-size allocation is the
+  // decoded string itself (no transient 2 MiB copy + bytes copy). The
+  // streaming decoder carries split UTF-8 sequences across chunk edges and
+  // strips a leading BOM exactly like the one-shot decode.
+  const decoder = new TextDecoder()
+  const pieces: string[] = []
   for (const chunk of buffered) {
-    bytes.set(chunk, off)
-    off += chunk.byteLength
+    const piece = decoder.decode(chunk, { stream: true })
+    if (piece) pieces.push(piece)
   }
-  return { kind: "small", text: new TextDecoder().decode(bytes), bytesRead: total }
+  const tail = decoder.decode()
+  if (tail) pieces.push(tail)
+  const text = pieces.length === 0 ? "" : pieces.length === 1 ? pieces[0] : pieces.join("")
+  return { kind: "small", text, bytesRead: total }
 }
+
+const EMPTY_CHUNK = new Uint8Array(0)
 
 /**
  * Replay buffered chunks, then keep reading from the same reader; both
  * halves sliced at 256 Ki so the capped parser's byte accounting sees the
  * same units as `cappedBodyChunks`. The reader stays locked until the
- * consumer (or the capped parser) finishes; released exactly once.
+ * consumer (or the capped parser) finishes; released exactly once in
+ * finally (including early consumer exit). Buffered slots are cleared as
+ * they replay. Contract: the returned generator must be consumed; the
+ * caller (parseCappedStream via for-await) always starts it.
  */
 async function* peekedChunks(buffered: Uint8Array[], reader: ReaderLike): AsyncGenerator<Uint8Array> {
   try {
-    for (const chunk of buffered) {
+    // Release each buffered chunk as soon as its slices have been yielded:
+    // an overflowed peek can hold up to the full bound, and the capped
+    // parser runs for a while after the replay, so keeping the array intact
+    // would pin that transient copy for the whole parse.
+    for (let i = 0; i < buffered.length; i++) {
+      const chunk = buffered[i]
+      buffered[i] = EMPTY_CHUNK
       for (let off = 0; off < chunk.byteLength; off += 256 * 1024) {
         yield chunk.subarray(off, off + 256 * 1024)
       }
     }
+    buffered.length = 0
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
@@ -367,6 +385,9 @@ async function* peekedChunks(buffered: Uint8Array[], reader: ReaderLike): AsyncG
       }
     }
   } finally {
+    // Early consumer exit / parse error: drop the not-yet-replayed chunks
+    // too, and release the lock exactly once.
+    buffered.length = 0
     reader.releaseLock?.()
   }
 }

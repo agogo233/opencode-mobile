@@ -60,6 +60,38 @@ export interface SSEPushResult {
  */
 export const SSE_IDLE_TIMEOUT_MS = 45_000
 
+export interface StreamHealth {
+  transport: "idle" | "connecting" | "live"
+  /** Wall-clock time the last byte arrived on the current attempt (any event). */
+  lastByteAt: number | null
+  /** Whether a connect() attempt's stream loop is currently running. */
+  attemptInFlight: boolean
+  /** When the current attempt started dialling. */
+  attemptStartedAt: number | null
+}
+
+/**
+ * Whether `reconnectNow` should redial/rescue the stream. A `live` stream is
+ * fresh until it has been silent for SSE_STALE_LIVE_MS (half-open socket);
+ * a `connecting` attempt is only worth rescuing once it has been parked
+ * past the dial bound with no byte; no attempt in flight (idle or waiting
+ * out backoff) always proceeds. Null lastByteAt on live counts as fresh (the
+ * safe direction); null attemptStartedAt on connecting counts as just
+ * started. Extracted as a pure function so the store and its tests share
+ * the exact boundary logic.
+ */
+export function streamNeedsReconnect(health: StreamHealth, now: number): boolean {
+  if (health.transport === "live") {
+    return health.lastByteAt !== null && now - health.lastByteAt >= SSE_STALE_LIVE_MS
+  }
+  if (health.attemptInFlight) {
+    if (health.lastByteAt !== null) return false
+    const parkedFor = health.attemptStartedAt === null ? 0 : now - health.attemptStartedAt
+    return parkedFor > SSE_DIAL_TIMEOUT_MS
+  }
+  return true
+}
+
 export class SSEParser {
   // Current incomplete line, held as segments so a huge chunk never
   // materializes as one giant buffer string: retained line chars stay
