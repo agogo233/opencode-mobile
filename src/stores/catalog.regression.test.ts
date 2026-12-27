@@ -53,3 +53,45 @@ test("a connection switch mid-flight drops the stale catalog round", () => {
   const publish = catalog.indexOf("loaded: true")
   assert.ok(guard > 0 && publish > guard, "the stale-identity guard must sit before the catalog is published")
 })
+
+test("a failed load logs what failed instead of failing silently", () => {
+  const guard = catalog.indexOf("!agentsR.ok || !commandsR.ok || !providersR.ok")
+  assert.ok(guard > 0, "the all-or-nothing guard must exist")
+  assert.match(catalog, /log\.warn\("Catalog", "load failed/, "a failed load must log instead of failing silently")
+  assert.match(catalog, /"agent\.list"|agent\.list/, "the log must name the failed fetch")
+})
+
+test("a failed load schedules a bounded retry instead of giving up", () => {
+  assert.match(catalog, /CATALOG_RETRY_DELAY_MS = 2000/, "retry must be bounded/short")
+  assert.match(catalog, /CATALOG_RETRY_LIMIT = 1/, "retry must be bounded to one attempt")
+  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory\)/, "a failed load must schedule a retry")
+  assert.match(catalog, /clearCatalogRetry\(flightKey\)/, "a successful publish must retire any pending retry")
+})
+
+test("the retry quota uses one consistent key so reset actually lands", () => {
+  // Guard the retry-failure deadlock: schedule, reset and clear must all key
+  // on the same slot. Keying the reset by directory alone while the quota is
+  // stored under flightKey (identity + directory) would delete the wrong
+  // entry, leave the quota at its limit, and permanently disable auto-retry
+  // for that directory.
+  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory\)/, "schedule must key on flightKey")
+  assert.match(catalog, /retryAttemptsByKey\.delete\(flightKey\)/, "reset must delete the flightKey slot")
+  assert.match(catalog, /clearCatalogRetry\(flightKey\)/, "clear must key on flightKey")
+  assert.match(catalog, /retryAttemptsByKey\.get\(key\)/, "quota check must read the same key passed in")
+})
+
+test("the retry quota is consumed by the timer, not leaked", () => {
+  // Guard against the retry-failure deadlock: the timer callback must mark
+  // the reload as a retry (retrying=true) so a second failure stops the auto
+  // loop, while a later user-triggered load() resets the budget for that
+  // directory instead of staying throttled forever.
+  assert.match(catalog, /retrying = true/, "the timer must mark the reload as an auto-retry")
+  assert.match(catalog, /if \(!retrying\) retryAttemptsByKey\.delete\(flightKey\)/, "a user load must reset the retry budget")
+  assert.match(catalog, /retrying = false/, "the retry flag must clear after the reload settles")
+  assert.match(catalog, /retryAttemptsByKey = new Map/, "the retry quota must be per-directory")
+})
+
+test("the retry log unwraps Error messages", () => {
+  assert.match(catalog, /firstError instanceof Error/, "an Error must be unwrapped to its message")
+  assert.match(catalog, /errorDetail/, "the log must carry the unwrapped error detail")
+})

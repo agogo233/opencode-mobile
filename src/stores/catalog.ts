@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { useConnections } from "./connections"
 import type { Agent, Command } from "../lib/sdk"
 import { chooseModelSelection } from "../lib/model-selection"
+import { log } from "../lib/logbuffer"
 
 export interface ProviderModel {
   id: string
@@ -70,12 +71,64 @@ const cachedAs = new Map<string, string>()
 // a transient 401) must NOT be cached as an empty catalog — the previous
 // behaviour recorded `cachedAs` after a swallowed failure, so one transient
 // miss left the commands/agents empty for the life of that connection.
-async function fetchCatalog<T>(fetch: () => Promise<T>): Promise<{ ok: boolean; value: T | null }> {
+// The error is retained so the all-or-nothing guard can log what failed.
+async function fetchCatalog<T>(fetch: () => Promise<T>): Promise<{ ok: boolean; value: T | null; error?: unknown }> {
   try {
     return { ok: true, value: await fetch() }
-  } catch {
-    return { ok: false, value: null }
+  } catch (error) {
+    return { ok: false, value: null, error }
   }
+}
+
+// A transient failure must not leave the pickers empty until the user
+// re-enters the screen. After an all-or-nothing abort, schedule ONE bounded
+// retry for the same directory + identity so a network blip self-heals. The
+// per-key quota resets on the next user-triggered load() (retrying=false), so
+// a persistent server problem cannot loop forever, while a later focus/load()
+// still gets a fresh retry budget — the timer callback consumes the quota
+// (retrying=true) instead of leaking it, so the second failure does not
+// silently disable retries for the rest of the app's life.
+const CATALOG_RETRY_DELAY_MS = 2000
+const CATALOG_RETRY_LIMIT = 1
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+let retryKey = ""
+let retrying = false
+const retryAttemptsByKey = new Map<string, number>()
+
+function scheduleCatalogRetry(key: string, directory: string | undefined) {
+  // Quota check first: a key that already exhausted its retry budget must
+  // not preempt another directory's pending retry, and must not queue.
+  const attempts = retryAttemptsByKey.get(key) ?? 0
+  if (attempts >= CATALOG_RETRY_LIMIT) return
+  if (retryTimer && retryKey === key) return
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+  retryAttemptsByKey.set(key, attempts + 1)
+  retryKey = key
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    retryKey = ""
+    retrying = true
+    void useCatalog
+      .getState()
+      .load(directory)
+      .finally(() => {
+        retrying = false
+      })
+  }, CATALOG_RETRY_DELAY_MS)
+}
+
+function clearCatalogRetry(key: string) {
+  // Only clear the timer this key owns: a concurrent directory's pending
+  // retry must survive a successful load for a different directory.
+  if (retryTimer && retryKey === key) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+    retryKey = ""
+  }
+  retryAttemptsByKey.delete(key)
 }
 
 // The wire-target identity a catalog depends on (server URL, credential
@@ -111,8 +164,16 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     // change (new model/proxy) needs a re-enter or a pull-to-refresh to show
     // up; acceptable, since the catalog only feeds the composer pickers.
     const identity = catalogIdentity(active)
-    if (identity && cachedAs.get(key) === identity) return
     const flightKey = `${identity}\n${key}`
+    // A user- or focus-triggered load (not the auto-retry timer) starts a
+    // fresh retry budget for this directory: after a previous failure the
+    // pickers may still be empty, and the user's next entry must be allowed
+    // to try again rather than being silently throttled by the old quota.
+    // Keyed by flightKey (identity + directory) so the reset actually hits
+    // the slot scheduleCatalogRetry wrote — keying by directory alone would
+    // miss and leave the quota stuck at its limit.
+    if (!retrying) retryAttemptsByKey.delete(flightKey)
+    if (identity && cachedAs.get(key) === identity) return
     const inflight = loadInflight
     if (inflight && loadInflightKey === flightKey) return inflight
     const next = (async () => {
@@ -130,7 +191,27 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       // All-or-nothing: keep the previously loaded data (if any) and leave
       // the cache slot unset so the next load() retries. A partial success
       // would mix a stale agents list with a fresh providers one.
-      if (!agentsR.ok || !commandsR.ok || !providersR.ok) return
+      if (!agentsR.ok || !commandsR.ok || !providersR.ok) {
+        const failed = [
+          agentsR.ok ? null : "agent.list",
+          commandsR.ok ? null : "command.list",
+          providersR.ok ? null : "provider.list",
+        ]
+          .filter(Boolean)
+          .join(", ")
+        const firstError = agentsR.error ?? commandsR.error ?? providersR.error
+        // logbuffer JSON.stringifies non-strings, and JSON.stringify(Error)
+        // is "{}" — unwrap the message so diagnostics carry the actual cause.
+        const errorDetail =
+          firstError instanceof Error
+            ? firstError.message
+            : typeof firstError === "string"
+              ? firstError
+              : undefined
+        log.warn("Catalog", "load failed; pickers stay empty until retry", { failed, key, identity, errorDetail })
+        scheduleCatalogRetry(flightKey, directory)
+        return
+      }
 
       // The connection may have switched while the fetches were in flight;
       // publishing the previous server's catalog (and caching it under the
@@ -199,6 +280,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       // Record after (not before) the fetch completes so a broken client or
       // aborted round-trip is never treated as "already loaded".
       cachedAs.set(key, identity)
+      // A successful publish retires any pending failure retry for this
+      // wire target (a concurrent directory's pending retry is left intact).
+      clearCatalogRetry(flightKey)
     })()
     loadInflight = next
     loadInflightKey = flightKey
