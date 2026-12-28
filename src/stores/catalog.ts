@@ -58,6 +58,10 @@ interface CatalogState {
 // switches re-fetch promptly.
 let loadInflight: Promise<void> | null = null
 let loadInflightKey = ""
+// Monotonic sequence for newly started (non-joined) load rounds. Only the
+// latest round may publish/cache/schedule a retry, so a slow round for an old
+// directory/connection cannot overwrite the newer target after switching.
+let loadSeq = 0
 // Directory key -> connection identity that the data was fetched against.
 // Lets repeated load() calls for the same target (app start, tab screen
 // focus, session-screen focus) skip the round-trip and stop clobbering each
@@ -106,7 +110,7 @@ let retryKey = ""
 let retrying = false
 const retryAttemptsByKey = new Map<string, number>()
 
-function scheduleCatalogRetry(key: string, directory: string | undefined) {
+function scheduleCatalogRetry(key: string, directory: string | undefined, seq: number) {
   // Quota check first: a key that already exhausted its retry budget must
   // not preempt another directory's pending retry, and must not queue.
   const attempts = retryAttemptsByKey.get(key) ?? 0
@@ -121,6 +125,14 @@ function scheduleCatalogRetry(key: string, directory: string | undefined) {
   retryTimer = setTimeout(() => {
     retryTimer = null
     retryKey = ""
+    // Drop the retry when a newer load round started (project/connection
+    // switch) or the active wire target no longer matches the failed one.
+    const active = useConnections.getState().activeConnection
+    const currentKey = `${catalogIdentity(active)}\n${directory ?? ""}`
+    if (seq !== loadSeq || currentKey !== key) {
+      retryAttemptsByKey.delete(key)
+      return
+    }
     retrying = true
     void useCatalog
       .getState()
@@ -183,15 +195,25 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     // Clear the quota and any pending timer for the same flightKey, so a
     // superseded timer cannot extend the budget past the limit.
     if (!retrying) clearCatalogRetry(flightKey)
-    if (identity && cachedAs.get(key) === identity) return
+    if (identity && cachedAs.get(key) === identity) {
+      // A cached target is still a newer navigation target: bump the
+      // sequence so an in-flight/retrying round for the previous directory
+      // cannot publish over it later. Drop the now-stale in-flight slot too
+      // so a later load() for that old target starts fresh instead of joining
+      // a round guaranteed to be discarded.
+      loadSeq++
+      loadInflight = null
+      loadInflightKey = ""
+      return
+    }
     const inflight = loadInflight
     if (inflight && loadInflightKey === flightKey) return inflight
+    const client = directory
+      ? (connState.clientForDirectory(directory) ?? connState.client)
+      : connState.client
+    if (!client) return
+    const seq = ++loadSeq
     const next = (async () => {
-      const client = directory
-        ? (connState.clientForDirectory(directory) ?? connState.client)
-        : connState.client
-      if (!client) return
-
       const [agentsR, commandsR, providersR] = await Promise.all([
         fetchCatalog(() => client.agent.list()),
         fetchCatalog(() => client.command.list()),
@@ -208,10 +230,11 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         providersR.ok ? null : "provider.list",
       ].filter(Boolean) as string[]
 
-      // The connection may have switched while the fetches were in flight;
-      // publishing the previous server's catalog (and caching it under the
-      // new identity's directory key) would cross-wire the pickers. Drop
-      // the round instead — the new connection's own load() is running.
+      // A newer round started, or the connection switched while the fetches
+      // were in flight: publishing the previous server/directory's catalog
+      // (and caching it under the wrong identity) would cross-wire the
+      // pickers. Drop the round instead — the newer load() owns publishing.
+      if (seq !== loadSeq) return
       if (catalogIdentity(useConnections.getState().activeConnection) !== identity) return
 
       if (failed.length > 0) {
@@ -302,6 +325,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
           return next
         })
         publishedIdentity = identity
+        // The store holds only the latest target's catalog, so the cache may
+        // only claim that target (and only after the set below succeeds).
+        cachedAs.clear()
       }
 
       if (failed.length === 0) {
@@ -312,7 +338,7 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         // wire target (a concurrent directory's pending retry is left intact).
         clearCatalogRetry(flightKey)
       } else {
-        scheduleCatalogRetry(flightKey, directory)
+        scheduleCatalogRetry(flightKey, directory, seq)
       }
     })()
     loadInflight = next

@@ -78,7 +78,7 @@ test("a failed load logs what failed instead of failing silently", () => {
 test("a failed load schedules a bounded retry instead of giving up", () => {
   assert.match(catalog, /CATALOG_RETRY_DELAY_MS = 2000/, "retry must be bounded/short")
   assert.match(catalog, /CATALOG_RETRY_LIMIT = 1/, "retry must be bounded to one attempt")
-  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory\)/, "a failed load must schedule a retry")
+  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory, seq\)/, "a failed load must schedule a retry")
   assert.match(catalog, /clearCatalogRetry\(flightKey\)/, "a successful publish must retire any pending retry")
 })
 
@@ -89,13 +89,38 @@ test("a partial round from a new connection drops the old server's failed sectio
   assert.match(catalog, /next\.commands = \[\]/, "a failed command section must not keep the previous server's commands")
 })
 
+test("a stale load round cannot publish over a newer target", () => {
+  const seq = catalog.indexOf("const seq = ++loadSeq")
+  const guard = catalog.indexOf("if (seq !== loadSeq) return")
+  const publish = catalog.indexOf("if (anyOk)")
+  assert.match(catalog, /let loadSeq = 0/, "load rounds need a monotonic sequence")
+  assert.ok(seq > 0 && guard > seq && publish > guard, "a superseded round must drop before publishing/caching")
+  const client = catalog.indexOf("if (!client) return")
+  assert.ok(client > 0 && seq > client, "a no-client call must not invalidate a valid in-flight round")
+  const cache = catalog.indexOf("cachedAs.get(key) === identity")
+  const bump = catalog.indexOf("loadSeq++", cache)
+  assert.ok(cache > 0 && bump > cache && bump < catalog.indexOf("const inflight", cache), "a cached target must also advance the sequence past older rounds")
+  assert.match(catalog, /loadSeq\+\+\s*\n\s*loadInflight = null\s*\n\s*loadInflightKey = ""/, "a cached target must drop the stale in-flight slot")
+  assert.match(catalog, /cachedAs\.clear\(\)/, "publishing a new target must invalidate cache entries that no longer match the store")
+})
+
+test("a delayed retry only fires for the still-current target", () => {
+  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory, seq\)/, "schedule must capture the round sequence")
+  assert.match(catalog, /const currentKey = `\$\{catalogIdentity\(active\)\}\\n\$\{directory \?\? ""\}`/, "the timer must recompute the current target key")
+  const guard = catalog.indexOf("if (seq !== loadSeq || currentKey !== key)")
+  const retry = catalog.indexOf("retrying = true", guard)
+  const call = catalog.indexOf(".load(directory)", guard)
+  assert.ok(guard > 0 && retry > guard && call > retry, "a superseded/retargeted retry must not call load()")
+  assert.match(catalog, /retryAttemptsByKey\.delete\(key\)\s*\n\s*return/, "a skipped retry must release its quota slot")
+})
+
 test("the retry quota uses one consistent key so reset actually lands", () => {
   // Guard the retry-failure deadlock: schedule, reset and clear must all key
   // on the same slot. Keying the reset by directory alone while the quota is
   // stored under flightKey (identity + directory) would delete the wrong
   // entry, leave the quota at its limit, and permanently disable auto-retry
   // for that directory.
-  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory\)/, "schedule must key on flightKey")
+  assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory, seq\)/, "schedule must key on flightKey")
   assert.match(catalog, /retryAttemptsByKey\.delete\(key\)/, "clear must delete the keyed slot")
   assert.match(catalog, /clearCatalogRetry\(flightKey\)/, "clear must key on flightKey")
   assert.match(catalog, /retryAttemptsByKey\.get\(key\)/, "quota check must read the same key passed in")
