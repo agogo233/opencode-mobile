@@ -21,18 +21,32 @@ const catalog = readFileSync(path.join(here, "catalog.ts"), "utf8")
 test("each catalog fetch reports its own success", () => {
   assert.match(catalog, /async function fetchCatalog/)
   assert.match(catalog, /client\.agent\.list\(\)[\s\S]{0,60}?fetchCatalog/)
-  assert.match(catalog, /!agentsR\.ok \|\| !commandsR\.ok \|\| !providersR\.ok/, "a failed fetch must abort the whole load")
+  assert.match(catalog, /agentsR\.ok \? null : "agent\.list"/, "a failed fetch must be recorded in the failed list")
 })
 
 test("the swallowed .catch(() => []) pattern is gone", () => {
   assert.doesNotMatch(catalog, /\.catch\(\(\) => \[\]\)/, "swallowed failures re-introduce the empty-catalog cache bug")
 })
 
+test("one failing catalog section does not blank the other pickers", () => {
+  // v2 servers can fail or omit a single endpoint (command list, model
+  // default, etc.). Publishing must be per-section: agents/commands/providers
+  // each update independently, and the old all-or-nothing early return must
+  // stay gone.
+  assert.doesNotMatch(
+    catalog,
+    /if \(!agentsR\.ok \|\| !commandsR\.ok \|\| !providersR\.ok\)[\s\S]{0,120}?return/,
+    "a single failing section must not abort the whole catalog round",
+  )
+  assert.match(catalog, /if \(anyOk\)/, "successful sections must publish on their own")
+  assert.match(catalog, /failed\.length === 0/, "the cache/retire path must require every section to succeed")
+})
+
 test("the cache slot is only recorded after a fully successful load", () => {
-  const guard = catalog.indexOf("!agentsR.ok")
+  const guard = catalog.indexOf("failed.length === 0")
   const cache = catalog.indexOf("cachedAs.set(key, identity)")
-  const loaded = catalog.indexOf("loaded: true")
-  assert.ok(guard > 0 && loaded > guard && cache > guard, "loaded/cachedAs must sit behind the all-or-nothing guard")
+  assert.ok(guard > 0 && cache > guard, "cachedAs must sit behind the all-sections-succeeded gate")
+  assert.match(catalog, /next\.loaded = true/, "a fully successful publish marks the catalog loaded")
 })
 
 test("the cache identity excludes lastConnected so switches reuse the catalog", () => {
@@ -50,13 +64,13 @@ test("the in-flight guard keys on directory + connection identity", () => {
 
 test("a connection switch mid-flight drops the stale catalog round", () => {
   const guard = catalog.indexOf("catalogIdentity(useConnections.getState().activeConnection) !== identity")
-  const publish = catalog.indexOf("loaded: true")
+  const publish = catalog.indexOf("next.loaded = true")
   assert.ok(guard > 0 && publish > guard, "the stale-identity guard must sit before the catalog is published")
 })
 
 test("a failed load logs what failed instead of failing silently", () => {
-  const guard = catalog.indexOf("!agentsR.ok || !commandsR.ok || !providersR.ok")
-  assert.ok(guard > 0, "the all-or-nothing guard must exist")
+  const guard = catalog.indexOf("if (failed.length > 0)")
+  assert.ok(guard > 0, "the failed-sections check must exist")
   assert.match(catalog, /log\.warn\("Catalog", "load failed/, "a failed load must log instead of failing silently")
   assert.match(catalog, /"agent\.list"|agent\.list/, "the log must name the failed fetch")
 })
@@ -68,6 +82,13 @@ test("a failed load schedules a bounded retry instead of giving up", () => {
   assert.match(catalog, /clearCatalogRetry\(flightKey\)/, "a successful publish must retire any pending retry")
 })
 
+test("a partial round from a new connection drops the old server's failed sections", () => {
+  assert.match(catalog, /publishedIdentity !== null && publishedIdentity !== identity/, "a partial round must know the previous server differs")
+  assert.match(catalog, /next\.providers = \[\]/, "a failed provider section must not keep the previous server's models")
+  assert.match(catalog, /next\.agents = \[\]/, "a failed agent section must not keep the previous server's agents")
+  assert.match(catalog, /next\.commands = \[\]/, "a failed command section must not keep the previous server's commands")
+})
+
 test("the retry quota uses one consistent key so reset actually lands", () => {
   // Guard the retry-failure deadlock: schedule, reset and clear must all key
   // on the same slot. Keying the reset by directory alone while the quota is
@@ -75,7 +96,7 @@ test("the retry quota uses one consistent key so reset actually lands", () => {
   // entry, leave the quota at its limit, and permanently disable auto-retry
   // for that directory.
   assert.match(catalog, /scheduleCatalogRetry\(flightKey, directory\)/, "schedule must key on flightKey")
-  assert.match(catalog, /retryAttemptsByKey\.delete\(flightKey\)/, "reset must delete the flightKey slot")
+  assert.match(catalog, /retryAttemptsByKey\.delete\(key\)/, "clear must delete the keyed slot")
   assert.match(catalog, /clearCatalogRetry\(flightKey\)/, "clear must key on flightKey")
   assert.match(catalog, /retryAttemptsByKey\.get\(key\)/, "quota check must read the same key passed in")
 })
@@ -86,12 +107,12 @@ test("the retry quota is consumed by the timer, not leaked", () => {
   // loop, while a later user-triggered load() resets the budget for that
   // directory instead of staying throttled forever.
   assert.match(catalog, /retrying = true/, "the timer must mark the reload as an auto-retry")
-  assert.match(catalog, /if \(!retrying\) retryAttemptsByKey\.delete\(flightKey\)/, "a user load must reset the retry budget")
+  assert.match(catalog, /if \(!retrying\) clearCatalogRetry\(flightKey\)/, "a user load must reset the retry budget and drop a pending timer")
   assert.match(catalog, /retrying = false/, "the retry flag must clear after the reload settles")
   assert.match(catalog, /retryAttemptsByKey = new Map/, "the retry quota must be per-directory")
 })
 
 test("the retry log unwraps Error messages", () => {
-  assert.match(catalog, /firstError instanceof Error/, "an Error must be unwrapped to its message")
-  assert.match(catalog, /errorDetail/, "the log must carry the unwrapped error detail")
+  assert.match(catalog, /function errorMessage\(/, "an Error must be unwrapped to its message")
+  assert.match(catalog, /errorMessage\(agentsR\.error\)/, "the log must carry the unwrapped error detail")
 })

@@ -31,6 +31,7 @@ import { parsePageBodyFast } from "./page-fast-path"
 import { createPageBudgetMeter, enforcePageBudget } from "./message-merge"
 import { ApiError, apiErrorFor, isAuthError } from "./api-error"
 import { loadSessionList } from "./session-list"
+import { log } from "./logbuffer"
 import type { FileRoot } from "./file-roots"
 import { createV1Client } from "./sdk-v1"
 import { detectServerApi, type ProbeRequest, type ServerApi, type ServerIdentity } from "./api-detect"
@@ -337,6 +338,10 @@ function locationQuery(directory?: string): string {
 function appendQuery(path: string, query: string): string {
   if (!query) return path
   return `${path}${path.includes("?") ? "&" : "?"}${query}`
+}
+
+function errorMessageForLog(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 // `timeoutMs` lets specific callers (e.g. the onboarding health-check) fail
@@ -1161,15 +1166,15 @@ project: {
 
     agent: {
       list: async (): Promise<Agent[]> => {
-        const body = await request<{ data: V2AgentInfo[] }>(config, appendQuery("/api/agent", loc()))
-        return (body.data || []).map(toAgent)
+        const body = await request<{ data: V2AgentInfo[] } | undefined>(config, appendQuery("/api/agent", loc()))
+        return (body?.data ?? []).map(toAgent)
       },
     },
 
     command: {
       list: async (): Promise<Command[]> => {
-        const body = await request<{ data: V2CommandInfo[] }>(config, appendQuery("/api/command", loc()))
-        return (body.data || []).map(toCommand)
+        const body = await request<{ data: V2CommandInfo[] } | undefined>(config, appendQuery("/api/command", loc()))
+        return (body?.data ?? []).map(toCommand)
       },
     },
 
@@ -1187,11 +1192,18 @@ project: {
           }
         }
         const [providers, models, defaultModel] = await Promise.all([
-          request<{ data: V2ProviderInfo[] }>(config, appendQuery("/api/provider", location)),
-          request<{ data: V2ModelInfo[] }>(config, appendQuery("/api/model", location)),
-          request<{ data: V2ModelInfo | null }>(config, appendQuery("/api/model/default", location)),
+          request<{ data: V2ProviderInfo[] } | undefined>(config, appendQuery("/api/provider", location)),
+          request<{ data: V2ModelInfo[] } | undefined>(config, appendQuery("/api/model", location)),
+          // Best-effort: older/newer v2 builds may omit or fail the default
+          // endpoint (404/204/500); the model list must still render.
+          request<{ data: V2ModelInfo | null } | undefined>(config, appendQuery("/api/model/default", location)).catch(
+            (error: unknown) => {
+              log.warn("Catalog", "default model unavailable", errorMessageForLog(error))
+              return undefined
+            },
+          ),
         ])
-        return toProviderCatalog(providers.data || [], models.data || [], defaultModel.data ?? null)
+        return toProviderCatalog(providers?.data ?? [], models?.data ?? [], defaultModel?.data ?? null)
       },
     },
 

@@ -168,7 +168,10 @@ export interface V2ModelInfo {
   providerID: string
   name: string
   capabilities: { tools: boolean; input: string[]; output: string[] }
-  variants: Array<{ id: string; settings?: { reasoning?: { enabled?: boolean; effort?: string } } }>
+  variants: Array<{
+    id: string
+    settings?: { reasoning?: { enabled?: boolean; effort?: string }; reasoningEffort?: string; effort?: string }
+  }>
   cost?: Array<{ input: number; output: number }>
   status?: "alpha" | "beta" | "deprecated" | "active"
   enabled?: boolean
@@ -763,15 +766,17 @@ export function toProviderCatalog(
     const entry = byProvider.get(m.providerID)!
     const variants: Record<string, { reasoningEffort?: string }> = {}
     for (const v of m.variants || []) {
-      variants[v.id] = { reasoningEffort: v.settings?.reasoning?.effort }
+      // v2 moved the effort between shapes across releases: older builds use
+      // settings.reasoning.effort, newer ones settings.reasoningEffort (or
+      // settings.effort). Accept all so the picker keeps the real labels.
+      const effort = v.settings?.reasoning?.effort ?? v.settings?.reasoningEffort ?? v.settings?.effort
+      variants[v.id] = { reasoningEffort: effort }
     }
     entry.models[m.id] = {
       id: m.id,
       name: m.name || m.modelID,
       attachment: (m.capabilities?.input || []).includes("image"),
-      reasoning:
-        (m.capabilities?.input || []).includes("reasoning") ||
-        (m.variants || []).some((v) => v.settings?.reasoning && v.settings.reasoning.enabled !== false),
+      reasoning: (m.capabilities?.input || []).includes("reasoning") || Object.keys(variants).length > 0,
       tool_call: Boolean(m.capabilities?.tools),
       cost: m.cost?.[0] ? { input: m.cost[0].input, output: m.cost[0].output } : undefined,
       limit: { context: m.limit?.context ?? 0, output: m.limit?.output ?? 0 },

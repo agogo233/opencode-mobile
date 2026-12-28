@@ -378,6 +378,35 @@ test("toProviderCatalog rebuilds the v1 provider/model shape", () => {
   assert.deepEqual(catalog.default, { prov: "prov/model-a" })
 })
 
+test("toProviderCatalog accepts newer variant effort shapes and empty payloads", () => {
+  const models: V2ModelInfo[] = [
+    {
+      id: "m",
+      modelID: "m",
+      providerID: "p",
+      name: "M",
+      capabilities: { tools: true, input: ["text"], output: ["text"] },
+      variants: [
+        { id: "low", settings: { reasoningEffort: "low" } },
+        { id: "high", settings: { effort: "high" } },
+        { id: "medium", settings: { reasoning: { effort: "medium" } } },
+      ],
+      status: "active",
+      enabled: true,
+      limit: { context: 1, output: 1 },
+    },
+  ]
+  const catalog = toProviderCatalog([{ id: "p", name: "P" }], models, null)
+  assert.deepEqual(catalog.all[0].models.m.variants, {
+    low: { reasoningEffort: "low" },
+    high: { reasoningEffort: "high" },
+    medium: { reasoningEffort: "medium" },
+  })
+  assert.equal(catalog.all[0].models.m.reasoning, true)
+  assert.equal(catalog.default.p, undefined)
+  assert.deepEqual(toProviderCatalog([], [], null), { all: [], default: {}, connected: [] })
+})
+
 // ---------------------------------------------------------------------------
 // Byte-bound shaping + translator caps (#331 §6 A2/A4/A6).
 // ---------------------------------------------------------------------------

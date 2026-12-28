@@ -66,18 +66,29 @@ let loadInflightKey = ""
 // switchDirectory / connection edits (url, directory) rewrite the record —
 // so cached entries self-invalidate.
 const cachedAs = new Map<string, string>()
+// Identity that last published a catalog round. Lets a partial round from a
+// NEW connection drop the old connection's failed sections instead of mixing
+// two servers' agents/commands/providers in the global store.
+let publishedIdentity: string | null = null
 
 // Per-fetch outcome: a catalog fetch that throws (network blip, server busy,
 // a transient 401) must NOT be cached as an empty catalog — the previous
 // behaviour recorded `cachedAs` after a swallowed failure, so one transient
 // miss left the commands/agents empty for the life of that connection.
-// The error is retained so the all-or-nothing guard can log what failed.
+// The error is retained so the failed-sections log can name what failed.
 async function fetchCatalog<T>(fetch: () => Promise<T>): Promise<{ ok: boolean; value: T | null; error?: unknown }> {
   try {
     return { ok: true, value: await fetch() }
   } catch (error) {
     return { ok: false, value: null, error }
   }
+}
+
+// logbuffer JSON.stringifies non-strings, and JSON.stringify(Error) is "{}" —
+// unwrap the message so diagnostics carry the actual cause.
+function errorMessage(error: unknown): string | undefined {
+  if (error instanceof Error) return error.message
+  return typeof error === "string" ? error : undefined
 }
 
 // A transient failure must not leave the pickers empty until the user
@@ -169,10 +180,9 @@ export const useCatalog = create<CatalogState>((set, get) => ({
     // fresh retry budget for this directory: after a previous failure the
     // pickers may still be empty, and the user's next entry must be allowed
     // to try again rather than being silently throttled by the old quota.
-    // Keyed by flightKey (identity + directory) so the reset actually hits
-    // the slot scheduleCatalogRetry wrote — keying by directory alone would
-    // miss and leave the quota stuck at its limit.
-    if (!retrying) retryAttemptsByKey.delete(flightKey)
+    // Clear the quota and any pending timer for the same flightKey, so a
+    // superseded timer cannot extend the budget past the limit.
+    if (!retrying) clearCatalogRetry(flightKey)
     if (identity && cachedAs.get(key) === identity) return
     const inflight = loadInflight
     if (inflight && loadInflightKey === flightKey) return inflight
@@ -188,30 +198,15 @@ export const useCatalog = create<CatalogState>((set, get) => ({
         fetchCatalog(() => client.provider.list()),
       ])
 
-      // All-or-nothing: keep the previously loaded data (if any) and leave
-      // the cache slot unset so the next load() retries. A partial success
-      // would mix a stale agents list with a fresh providers one.
-      if (!agentsR.ok || !commandsR.ok || !providersR.ok) {
-        const failed = [
-          agentsR.ok ? null : "agent.list",
-          commandsR.ok ? null : "command.list",
-          providersR.ok ? null : "provider.list",
-        ]
-          .filter(Boolean)
-          .join(", ")
-        const firstError = agentsR.error ?? commandsR.error ?? providersR.error
-        // logbuffer JSON.stringifies non-strings, and JSON.stringify(Error)
-        // is "{}" — unwrap the message so diagnostics carry the actual cause.
-        const errorDetail =
-          firstError instanceof Error
-            ? firstError.message
-            : typeof firstError === "string"
-              ? firstError
-              : undefined
-        log.warn("Catalog", "load failed; pickers stay empty until retry", { failed, key, identity, errorDetail })
-        scheduleCatalogRetry(flightKey, directory)
-        return
-      }
+      // Each list publishes independently: a v2 server that fails or lacks one
+      // endpoint (e.g. /api/command, or /api/model/default inside provider
+      // list) must not blank the models, variants or commands that did load.
+      // The failed section keeps its previous data and retries on its own.
+      const failed = [
+        agentsR.ok ? null : "agent.list",
+        commandsR.ok ? null : "command.list",
+        providersR.ok ? null : "provider.list",
+      ].filter(Boolean) as string[]
 
       // The connection may have switched while the fetches were in flight;
       // publishing the previous server's catalog (and caching it under the
@@ -219,70 +214,106 @@ export const useCatalog = create<CatalogState>((set, get) => ({
       // the round instead — the new connection's own load() is running.
       if (catalogIdentity(useConnections.getState().activeConnection) !== identity) return
 
-      const agents = Array.isArray(agentsR.value) ? agentsR.value : []
-      const commands = Array.isArray(commandsR.value) ? commandsR.value : []
+      if (failed.length > 0) {
+        // logbuffer JSON.stringifies non-strings, and JSON.stringify(Error)
+        // is "{}" — unwrap each message so diagnostics carry the real cause.
+        const errors = {
+          ...(agentsR.ok ? {} : { agent: errorMessage(agentsR.error) }),
+          ...(commandsR.ok ? {} : { command: errorMessage(commandsR.error) }),
+          ...(providersR.ok ? {} : { provider: errorMessage(providersR.error) }),
+        }
+        log.warn("Catalog", "load failed for some sections; keeping previous data", { failed, key, identity, errors })
+      }
+
+      const visible = agentsR.ok
+        ? (Array.isArray(agentsR.value) ? agentsR.value : []).filter((a) => !a.hidden)
+        : null
 
       // Parse provider response: { all: [...], default: {...}, connected: [...] }
-      const raw = providersR.value
+      const raw = providersR.ok ? providersR.value : null
       const connected = new Set(Array.isArray(raw?.connected) ? raw.connected : [])
       const defaults = raw?.default || {}
-      const providers: Provider[] = Array.isArray(raw?.all)
-        ? raw.all
-            .filter((p) => connected.has(p.id))
-            .map((p) => ({
-              id: p.id,
-              name: p.name || p.id,
-              connected: connected.has(p.id),
-              models: Object.values(p.models || {})
-                .filter((m) => m.status !== "deprecated")
-                .map((m) => ({
-                  id: m.id,
-                  name: m.name || m.id,
-                  reasoning: m.reasoning ?? false,
-                  attachment: m.attachment ?? false,
-                  limit: m.limit,
-                  variants: m.variants,
-                })),
-            }))
-            .filter((p) => p.models.length > 0)
-        : []
+      const providers: Provider[] | null = providersR.ok
+        ? Array.isArray(raw?.all)
+          ? raw.all
+              .filter((p) => connected.has(p.id))
+              .map((p) => ({
+                id: p.id,
+                name: p.name || p.id,
+                connected: connected.has(p.id),
+                models: Object.values(p.models || {})
+                  .filter((m) => m.status !== "deprecated")
+                  .map((m) => ({
+                    id: m.id,
+                    name: m.name || m.id,
+                    reasoning: m.reasoning ?? false,
+                    attachment: m.attachment ?? false,
+                    limit: m.limit,
+                    variants: m.variants,
+                  })),
+              }))
+              .filter((p) => p.models.length > 0)
+          : []
+        : null
 
-      // Filter out hidden agents
-      const visible = agents.filter((a) => !a.hidden)
+      const anyOk = visible !== null || commandsR.ok || providers !== null
+      if (anyOk) {
+        const stale = publishedIdentity !== null && publishedIdentity !== identity
+        set((state) => {
+          const next: Partial<CatalogState> = {}
+          if (failed.length === 0) next.loaded = true
+          if (visible !== null) {
+            const current = state.agent
+            // Reset a stale agent that doesn't exist in this project (e.g.
+            // after switching projects) instead of keeping a name the server
+            // will reject.
+            next.agents = visible
+            next.agent = current && visible.some((a) => a.name === current) ? current : visible[0]?.name || ""
+          } else if (stale) {
+            next.agents = []
+            next.agent = ""
+          }
+          if (commandsR.ok) {
+            next.commands = Array.isArray(commandsR.value) ? commandsR.value : []
+          } else if (stale) {
+            next.commands = []
+          }
+          if (providers !== null) {
+            // Default model: keep valid existing selection; otherwise let the
+            // server decide. Agent model is kept as the last-resort fallback.
+            const defaultAgent = (visible ?? state.agents)[0]
+            const model = chooseModelSelection({
+              providers,
+              defaults,
+              existing: state.model,
+              agentModel: defaultAgent?.model || null,
+            })
+            next.providers = providers
+            next.defaults = defaults
+            next.model = model
+            next.variant = sameModel(state.model, model) ? state.variant : null
+          } else if (stale) {
+            // Never show the previous connection's models under the new one.
+            next.providers = []
+            next.defaults = {}
+            next.model = null
+            next.variant = null
+          }
+          return next
+        })
+        publishedIdentity = identity
+      }
 
-      // Default agent
-      const current = get().agent
-      // Reset a stale agent that doesn't exist in this project (e.g. after
-      // switching projects) instead of keeping a name the server will reject.
-      const agent = current && visible.some((a) => a.name === current) ? current : visible[0]?.name || ""
-
-      // Default model: keep valid existing selection; otherwise prefer connected
-      // provider defaults, then first connected model; agent model is last fallback.
-      const existing = get().model
-      const defaultAgent = visible[0]
-      const model = chooseModelSelection({
-        providers,
-        defaults,
-        existing,
-        agentModel: defaultAgent?.model || null,
-      })
-
-      set((state) => ({
-        agents: visible,
-        commands,
-        providers,
-        defaults,
-        agent,
-        model,
-        variant: sameModel(state.model, model) ? state.variant : null,
-        loaded: true,
-      }))
-      // Record after (not before) the fetch completes so a broken client or
-      // aborted round-trip is never treated as "already loaded".
-      cachedAs.set(key, identity)
-      // A successful publish retires any pending failure retry for this
-      // wire target (a concurrent directory's pending retry is left intact).
-      clearCatalogRetry(flightKey)
+      if (failed.length === 0) {
+        // Record after (not before) the fetch completes so a broken client or
+        // aborted round-trip is never treated as "already loaded".
+        cachedAs.set(key, identity)
+        // A successful publish retires any pending failure retry for this
+        // wire target (a concurrent directory's pending retry is left intact).
+        clearCatalogRetry(flightKey)
+      } else {
+        scheduleCatalogRetry(flightKey, directory)
+      }
     })()
     loadInflight = next
     loadInflightKey = flightKey
