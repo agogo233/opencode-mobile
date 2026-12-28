@@ -180,6 +180,10 @@ export default function SessionScreen() {
   const compactSeenRunningRef = useRef(false)
   const compactAbortRef = useRef<AbortController | null>(null)
   const compactResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Session id in which the user manually picked a model/agent/variant. The
+  // sync effect yields there, so history/replies cannot overwrite the pick;
+  // a different session id does not match and syncs as before.
+  const pickedSessionRef = useRef<string | null>(null)
   const [compactPending, setCompactPending] = useState(false)
   const [input, setInput] = useState("")
   const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -1115,6 +1119,8 @@ export default function SessionScreen() {
 
   // Sync model chip from latest assistant message
   useEffect(() => {
+    if (!id || currentSession?.id !== id) return
+    if (pickedSessionRef.current === id) return
     if (!messages || messages.length === 0) return
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i]
@@ -1127,7 +1133,7 @@ export default function SessionScreen() {
         return
       }
     }
-  }, [currentSession?.id, messages?.length])
+  }, [id, currentSession?.id, messages?.length])
 
   // Slash command handler
   const handleSlashSelect = useCallback(
@@ -1143,6 +1149,7 @@ export default function SessionScreen() {
             return
           case "agent":
             setInput("")
+            pickedSessionRef.current = id ?? null
             cycleAgent()
             return
           case "compact":
@@ -1193,7 +1200,7 @@ export default function SessionScreen() {
       setInput(`/${cmd.trigger} `)
       chatInputRef.current?.focus()
     },
-    [router, cycleAgent, currentSession, model, sessionClient, t, compactBusy],
+    [router, cycleAgent, currentSession, model, sessionClient, t, compactBusy, id],
   )
 
   // --- Image picking ---
@@ -1827,9 +1834,26 @@ export default function SessionScreen() {
 
   const handleModelSelect = useCallback(
     (providerID: string, modelID: string) => {
+      pickedSessionRef.current = id ?? null
       setModel({ providerID, modelID })
     },
-    [setModel],
+    [setModel, id],
+  )
+
+  const handleAgentSelect = useCallback(
+    (name: string) => {
+      pickedSessionRef.current = id ?? null
+      setAgent(name)
+    },
+    [setAgent, id],
+  )
+
+  const handleVariantSelect = useCallback(
+    (variant: string | null) => {
+      pickedSessionRef.current = id ?? null
+      setVariant(variant)
+    },
+    [setVariant, id],
   )
 
   // Create a fresh session in the same directory as the session currently on
@@ -2478,7 +2502,10 @@ export default function SessionScreen() {
           <TouchableOpacity
             style={[s.agentChip, { borderColor: agentColor }]}
             onPress={() => agentSheetRef.current?.expand()}
-            onLongPress={() => cycleAgent(-1)}
+            onLongPress={() => {
+              pickedSessionRef.current = id ?? null
+              cycleAgent(-1)
+            }}
             testID="agent-chip"
           >
             <View style={[s.agentDot, { backgroundColor: agentColor }]} />
@@ -2616,7 +2643,7 @@ export default function SessionScreen() {
         agents={agents.filter((a) => a.mode !== "subagent")}
         selected={agent}
         isDark={isDark}
-        onSelect={setAgent}
+        onSelect={handleAgentSelect}
       />
 
       {/* Reasoning effort (variant) picker bottom sheet */}
@@ -2625,7 +2652,7 @@ export default function SessionScreen() {
         variants={currentModelVariants}
         selected={variant}
         isDark={isDark}
-        onSelect={setVariant}
+        onSelect={handleVariantSelect}
       />
 
       <CommandPicker
