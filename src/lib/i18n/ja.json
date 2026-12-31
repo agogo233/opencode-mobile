@@ -17,7 +17,8 @@
       "display": "表示",
       "privacy": "プライバシー",
       "about": "このアプリについて",
-      "tailscale": "Tailscale"
+      "tailscale": "Tailscale",
+      "appearance": "外観"
     },
     "chat": {
       "display": {
@@ -36,6 +37,10 @@
           "messages": {
             "label": "メッセージのみ",
             "description": "メッセージのみ表示。アクティビティはチップの後ろに"
+          },
+          "ultra": {
+            "label": "超コンパクト",
+            "description": "あなたのメッセージと回答。空のステップは1行に"
           }
         }
       }
@@ -80,6 +85,10 @@
         "label": "GitHub",
         "description": "ソースコードを見る"
       },
+      "company": {
+        "label": "会社",
+        "description": "VIBE TECHNOLOGIES, LLC — agentlabs.cc"
+      },
       "docs": {
         "label": "ドキュメント",
         "description": "OpenCodeの使い方を知る"
@@ -103,7 +112,9 @@
       "privacyNotSavedTitle": "プライバシー設定を保存できませんでした",
       "privacyNotSavedMessage": "このセッションではクラッシュレポートはオフですが、選択内容を保存できませんでした。もう一度お試しください。",
       "notificationsDisabledTitle": "通知がオフです",
-      "notificationsDisabledMessage": "アラートを受け取るには、端末の設定でOpenCodeの通知をオンにしてください。"
+      "notificationsDisabledMessage": "アラートを受け取るには、端末の設定でOpenCodeの通知をオンにしてください。",
+      "appearanceNotSavedTitle": "外観を保存できませんでした",
+      "appearanceNotSavedMessage": "外観の設定を保存できませんでした。もう一度お試しください。"
     },
     "tailscale": {
       "label": "Tailscale",
@@ -173,6 +184,16 @@
           "moduleUnavailable": "このプラットフォームでは Tailscale を利用できません。"
         }
       }
+    },
+    "appearance": {
+      "light": "ライト",
+      "lightDescription": "明るい背景",
+      "dark": "ダーク",
+      "darkDescription": "ダーク背景 · #111111",
+      "amoled": "AMOLED",
+      "amoledDescription": "完全な黒 · #000000",
+      "system": "システム",
+      "systemDescription": "端末の外観設定に従う"
     }
   },
   "session": {
@@ -393,6 +414,7 @@
       "malformedUrl": "サーバー URL を解析できませんでした。タイプミスや余分な文字がないか確認してください。",
       "ok": "ヘルスエンドポイントが応答しました — 接続は現在正常です。",
       "authFailed": "サーバーが資格情報を拒否しました（HTTP {{status}}）。パスワードを確認してください。サーバー側で OPENCODE_SERVER_USERNAME を設定している場合はユーザー名も確認してください（デフォルトは \"opencode\"）。サーバー自体は稼働中で到達可能です。",
+      "authRequired": "サーバーは認証を要求していますが、リクエストに認証情報が含まれていません（HTTP {{status}}）。password を入力して接続してください。",
       "tlsError": "TLS/証明書の問題です。https:// の代わりに http:// を試すか、サーバー証明書を修正してください。",
       "healthFailed": "サーバーには到達できましたが、/global/health が失敗しました（HTTP {{status}}）。パスの誤りか、サーバー バージョンが古い可能性があります。",
       "noInternet": "デバイスに利用可能なネットワークがまったくありません（公開チェックも失敗）。Wi-Fi/モバイルデータと Tailscale（VPN）の状態を確認してください。",
@@ -640,6 +662,55 @@
       "working": "作業中…",
       "showMore": "もっと表示",
       "showMoreTools": "ツール呼び出しをもっと表示（あと {{count}} 件）"
+    },
+    "sequenceRow": {
+      "steps_zero": "{{formattedCount}} ステップ",
+      "steps_one": "{{formattedCount}} ステップ",
+      "steps_two": "{{formattedCount}} ステップ",
+      "steps_few": "{{formattedCount}} ステップ",
+      "steps_many": "{{formattedCount}} ステップ",
+      "steps_other": "{{formattedCount}} ステップ",
+      "actions_zero": "{{formattedCount}} 件のアクション",
+      "actions_one": "{{formattedCount}} 件のアクション",
+      "actions_two": "{{formattedCount}} 件のアクション",
+      "actions_few": "{{formattedCount}} 件のアクション",
+      "actions_many": "{{formattedCount}} 件のアクション",
+      "actions_other": "{{formattedCount}} 件のアクション",
+      "actionsSoFar_zero": "これまでに {{formattedCount}} 件のアクション",
+      "actionsSoFar_one": "これまでに {{formattedCount}} 件のアクション",
+      "actionsSoFar_two": "これまでに {{formattedCount}} 件のアクション",
+      "actionsSoFar_few": "これまでに {{formattedCount}} 件のアクション",
+      "actionsSoFar_many": "これまでに {{formattedCount}} 件のアクション",
+      "actionsSoFar_other": "これまでに {{formattedCount}} 件のアクション",
+      "stepsSoFar_zero": "これまでに {{formattedCount}} ステップ",
+      "stepsSoFar_one": "これまでに {{formattedCount}} ステップ",
+      "stepsSoFar_two": "これまでに {{formattedCount}} ステップ",
+      "stepsSoFar_few": "これまでに {{formattedCount}} ステップ",
+      "stepsSoFar_many": "これまでに {{formattedCount}} ステップ",
+      "stepsSoFar_other": "これまでに {{formattedCount}} ステップ",
+      "showMoreSteps_zero": "ステップをもっと表示（あと {{formattedCount}} 件）",
+      "showMoreSteps_one": "ステップをもっと表示（あと {{formattedCount}} 件）",
+      "showMoreSteps_two": "ステップをもっと表示（あと {{formattedCount}} 件）",
+      "showMoreSteps_few": "ステップをもっと表示（あと {{formattedCount}} 件）",
+      "showMoreSteps_many": "ステップをもっと表示（あと {{formattedCount}} 件）",
+      "showMoreSteps_other": "ステップをもっと表示（あと {{formattedCount}} 件）",
+      "a11yShowMore_zero": "ステップをもっと表示、あと {{formattedCount}} 件",
+      "a11yShowMore_one": "ステップをもっと表示、あと {{formattedCount}} 件",
+      "a11yShowMore_two": "ステップをもっと表示、あと {{formattedCount}} 件",
+      "a11yShowMore_few": "ステップをもっと表示、あと {{formattedCount}} 件",
+      "a11yShowMore_many": "ステップをもっと表示、あと {{formattedCount}} 件",
+      "a11yShowMore_other": "ステップをもっと表示、あと {{formattedCount}} 件",
+      "noActions": "アクションなし",
+      "a11yCollapsed": "折りたたみ済み",
+      "a11yExpanded": "展開済み",
+      "a11yWorking": "作業中",
+      "a11yJoin": "、",
+      "a11yOrder": [
+        "lead",
+        "steps",
+        "actions",
+        "state"
+      ]
     },
     "sessionInfo": {
       "noUsageData": "使用データはまだありません",

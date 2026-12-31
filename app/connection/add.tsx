@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useAppTheme } from "../../src/hooks/useAppTheme"
 import {
   View,
   Text,
@@ -7,7 +8,6 @@ import {
   ScrollView,
   Platform,
   StyleSheet,
-  useColorScheme,
   ActivityIndicator,
   Alert,
   Switch,
@@ -24,8 +24,7 @@ import { parseUrl } from "../../src/lib/diagnostics-classify"
 import { buildAuth } from "../../src/lib/auth"
 
 export default function AddConnectionScreen() {
-  const colorScheme = useColorScheme()
-  const isDark = colorScheme === "dark"
+  const { isDark, isAmoled } = useAppTheme()
   const { t } = useTranslation()
 
   const { addConnection, testConnection } = useConnections()
@@ -226,7 +225,7 @@ export default function AddConnectionScreen() {
   if (mode === "quick") {
     return (
       <KeyboardAvoidingView
-        style={[styles.container, isDark && styles.containerDark]}
+        style={[styles.container, isDark && styles.containerDark, isAmoled && { backgroundColor: "#000000" }]}
         behavior="padding"
         automaticOffset={Platform.OS === "android"}
         keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
@@ -246,9 +245,10 @@ export default function AddConnectionScreen() {
         <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.add.quick.ipAddressLabel")}</Text>
         <View style={styles.ipRow}>
           <TextInput
-            style={[styles.input, styles.ipInput, isDark && styles.inputDark]}
+            style={[styles.input, styles.ipInput, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
             placeholder="192.168.1.100"
             placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
             value={ip}
             onChangeText={setIp}
             autoCapitalize="none"
@@ -258,9 +258,10 @@ export default function AddConnectionScreen() {
           />
           <Text style={[styles.ipColon, isDark && styles.textDark]}>:</Text>
           <TextInput
-            style={[styles.input, styles.portInput, isDark && styles.inputDark]}
+            style={[styles.input, styles.portInput, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
             placeholder="4096"
             placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
             value={port}
             onChangeText={setPort}
             keyboardType="number-pad"
@@ -271,9 +272,10 @@ export default function AddConnectionScreen() {
         {/* Optional name */}
         <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.add.quick.nameOptionalLabel")}</Text>
         <TextInput
-          style={[styles.input, isDark && styles.inputDark]}
+          style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
           placeholder={t("connection.add.quick.namePlaceholder")}
           placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
           value={name}
           onChangeText={setName}
         />
@@ -281,9 +283,10 @@ export default function AddConnectionScreen() {
         {/* Password if needed */}
         <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.add.quick.passwordIfSetLabel")}</Text>
         <TextInput
-          style={[styles.input, isDark && styles.inputDark]}
+          style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
           placeholder={t("connection.add.quick.passwordPlaceholder")}
           placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
           value={password}
           onChangeText={setPassword}
           secureTextEntry
@@ -338,7 +341,7 @@ export default function AddConnectionScreen() {
         )}
 
         {/* Help text */}
-        <View style={[styles.helpBox, isDark && styles.helpBoxDark]}>
+        <View style={[styles.helpBox, isDark && styles.helpBoxDark, isAmoled && styles.helpBoxAmoled]}>
           <Text style={[styles.helpTitle, isDark && styles.textDark]}>{t("connection.add.quick.helpTitle")}</Text>
           <Text style={[styles.helpText, isDark && styles.hintDark]}>
             {t("connection.add.quick.helpMacPrefix")}
@@ -381,7 +384,7 @@ export default function AddConnectionScreen() {
   // Advanced mode - full options
   return (
     <KeyboardAvoidingView
-      style={[styles.container, isDark && styles.containerDark]}
+      style={[styles.container, isDark && styles.containerDark, isAmoled && { backgroundColor: "#000000" }]}
       behavior="padding"
       automaticOffset={Platform.OS === "android"}
       keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}
@@ -410,6 +413,7 @@ export default function AddConnectionScreen() {
             style={[
               styles.typeOption,
               isDark && styles.typeOptionDark,
+              isAmoled && styles.typeOptionAmoled,
               type === opt.type && styles.typeOptionSelected,
               type === opt.type && isDark && styles.typeOptionSelectedDark,
             ]}
@@ -437,9 +441,10 @@ export default function AddConnectionScreen() {
       {/* Name */}
       <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.shared.name")}</Text>
       <TextInput
-        style={[styles.input, isDark && styles.inputDark]}
+        style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
         placeholder={t("connection.shared.namePlaceholder")}
         placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
         value={name}
         onChangeText={setName}
       />
@@ -447,7 +452,7 @@ export default function AddConnectionScreen() {
       {/* URL */}
       <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.shared.serverUrl")}</Text>
       <TextInput
-        style={[styles.input, isDark && styles.inputDark]}
+        style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
         placeholder={
           type === "local"
             ? "http://192.168.1.100:4096"
@@ -458,6 +463,7 @@ export default function AddConnectionScreen() {
                 : "https://api.opencode.ai"
         }
         placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
         value={url}
         onChangeText={setUrl}
         autoCapitalize="none"
@@ -477,9 +483,10 @@ export default function AddConnectionScreen() {
       {/* Directory */}
       <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.shared.directoryOptional")}</Text>
       <TextInput
-        style={[styles.input, isDark && styles.inputDark]}
+        style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
         placeholder="/path/to/project"
         placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
         value={directory}
         onChangeText={setDirectory}
         autoCapitalize="none"
@@ -492,9 +499,10 @@ export default function AddConnectionScreen() {
 
       <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.shared.username")}</Text>
       <TextInput
-        style={[styles.input, isDark && styles.inputDark]}
+        style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
         placeholder="admin"
         placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
         value={username}
         onChangeText={setUsername}
         autoCapitalize="none"
@@ -503,9 +511,10 @@ export default function AddConnectionScreen() {
 
       <Text style={[styles.label, isDark && styles.labelDark]}>{t("connection.shared.password")}</Text>
       <TextInput
-        style={[styles.input, isDark && styles.inputDark]}
+        style={[styles.input, isDark && styles.inputDark, isAmoled && styles.inputAmoled]}
         placeholder="password"
         placeholderTextColor={isDark ? "#666666" : "#999999"}
+            keyboardAppearance={isDark ? "dark" : "light"}
         value={password}
         onChangeText={setPassword}
         secureTextEntry
@@ -540,7 +549,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#ffffff",
   },
   containerDark: {
-    backgroundColor: "#0a0a0a",
+    backgroundColor: "#111111",
   },
   content: {
     padding: 16,
@@ -608,6 +617,11 @@ const styles = StyleSheet.create({
   },
   helpBoxDark: {
     backgroundColor: "#1a1a1a",
+  },
+  helpBoxAmoled: {
+    backgroundColor: "#0a0a0a",
+    borderWidth: 1,
+    borderColor: "#1a1a1a",
   },
   helpTitle: {
     fontSize: 14,
@@ -697,6 +711,11 @@ const styles = StyleSheet.create({
   typeOptionDark: {
     backgroundColor: "#1a1a1a",
   },
+  typeOptionAmoled: {
+    backgroundColor: "#0a0a0a",
+    borderWidth: 1,
+    borderColor: "#1a1a1a",
+  },
   typeOptionSelected: {
     backgroundColor: "#0a0a0a",
   },
@@ -736,6 +755,11 @@ const styles = StyleSheet.create({
   inputDark: {
     backgroundColor: "#1a1a1a",
     color: "#ffffff",
+  },
+  inputAmoled: {
+    backgroundColor: "#0a0a0a",
+    borderWidth: 1,
+    borderColor: "#1a1a1a",
   },
   sectionTitle: {
     fontSize: 18,

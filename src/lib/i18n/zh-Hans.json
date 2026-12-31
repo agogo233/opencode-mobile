@@ -17,7 +17,8 @@
       "display": "显示",
       "privacy": "隐私",
       "about": "关于",
-      "tailscale": "Tailscale"
+      "tailscale": "Tailscale",
+      "appearance": "外观"
     },
     "chat": {
       "display": {
@@ -36,6 +37,10 @@
           "messages": {
             "label": "仅消息",
             "description": "只显示消息，活动收在一条小标签后"
+          },
+          "ultra": {
+            "label": "超紧凑",
+            "description": "你的消息和回答；空步骤合并为一行"
           }
         }
       }
@@ -80,6 +85,10 @@
         "label": "GitHub",
         "description": "查看源代码"
       },
+      "company": {
+        "label": "公司",
+        "description": "VIBE TECHNOLOGIES, LLC — agentlabs.cc"
+      },
       "docs": {
         "label": "文档",
         "description": "了解如何使用 OpenCode"
@@ -103,7 +112,9 @@
       "privacyNotSavedTitle": "隐私设置未保存",
       "privacyNotSavedMessage": "本次会话已关闭崩溃报告，但您的选择未能保存。请重试。",
       "notificationsDisabledTitle": "通知已关闭",
-      "notificationsDisabledMessage": "请在设备设置中为 OpenCode 启用通知以接收提醒。"
+      "notificationsDisabledMessage": "请在设备设置中为 OpenCode 启用通知以接收提醒。",
+      "appearanceNotSavedTitle": "外观未保存",
+      "appearanceNotSavedMessage": "无法保存外观偏好设置，请重试。"
     },
     "tailscale": {
       "label": "Tailscale",
@@ -173,6 +184,16 @@
           "moduleUnavailable": "当前平台不支持 Tailscale。"
         }
       }
+    },
+    "appearance": {
+      "light": "浅色",
+      "lightDescription": "明亮界面",
+      "dark": "深色",
+      "darkDescription": "深色界面 · #111111",
+      "amoled": "AMOLED",
+      "amoledDescription": "纯黑背景 · #000000",
+      "system": "跟随系统",
+      "systemDescription": "跟随设备外观设置"
     }
   },
   "session": {
@@ -393,6 +414,7 @@
       "malformedUrl": "无法解析服务器地址。请检查拼写或多余字符。",
       "ok": "健康端点有响应 — 连接现在实际可用。",
       "authFailed": "服务器拒绝了您的凭据（HTTP {{status}}）。请检查密码；如果服务器设置了 OPENCODE_SERVER_USERNAME，也请检查用户名（默认为 \"opencode\"）。服务器本身正在运行且可访问。",
+      "authRequired": "服务器需要认证，但请求未携带凭据（HTTP {{status}}）。请输入 password 后连接。",
       "tlsError": "TLS/证书问题。请尝试将 https:// 改为 http://，或修复服务器证书。",
       "healthFailed": "服务器可访问，但 /global/health 失败（HTTP {{status}}）。可能是路径错误或服务器版本过旧。",
       "noInternet": "设备完全没有可用的网络（公共检查也失败了）。请检查 Wi-Fi/移动数据及 Tailscale（VPN）状态。",
@@ -640,6 +662,55 @@
       "working": "正在工作…",
       "showMore": "显示更多",
       "showMoreTools": "显示更多工具调用（还有 {{count}} 个）"
+    },
+    "sequenceRow": {
+      "steps_zero": "{{formattedCount}} 个步骤",
+      "steps_one": "{{formattedCount}} 个步骤",
+      "steps_two": "{{formattedCount}} 个步骤",
+      "steps_few": "{{formattedCount}} 个步骤",
+      "steps_many": "{{formattedCount}} 个步骤",
+      "steps_other": "{{formattedCount}} 个步骤",
+      "actions_zero": "{{formattedCount}} 个操作",
+      "actions_one": "{{formattedCount}} 个操作",
+      "actions_two": "{{formattedCount}} 个操作",
+      "actions_few": "{{formattedCount}} 个操作",
+      "actions_many": "{{formattedCount}} 个操作",
+      "actions_other": "{{formattedCount}} 个操作",
+      "actionsSoFar_zero": "已完成 {{formattedCount}} 个操作",
+      "actionsSoFar_one": "已完成 {{formattedCount}} 个操作",
+      "actionsSoFar_two": "已完成 {{formattedCount}} 个操作",
+      "actionsSoFar_few": "已完成 {{formattedCount}} 个操作",
+      "actionsSoFar_many": "已完成 {{formattedCount}} 个操作",
+      "actionsSoFar_other": "已完成 {{formattedCount}} 个操作",
+      "stepsSoFar_zero": "已完成 {{formattedCount}} 个步骤",
+      "stepsSoFar_one": "已完成 {{formattedCount}} 个步骤",
+      "stepsSoFar_two": "已完成 {{formattedCount}} 个步骤",
+      "stepsSoFar_few": "已完成 {{formattedCount}} 个步骤",
+      "stepsSoFar_many": "已完成 {{formattedCount}} 个步骤",
+      "stepsSoFar_other": "已完成 {{formattedCount}} 个步骤",
+      "showMoreSteps_zero": "显示更多步骤（还有 {{formattedCount}} 个）",
+      "showMoreSteps_one": "显示更多步骤（还有 {{formattedCount}} 个）",
+      "showMoreSteps_two": "显示更多步骤（还有 {{formattedCount}} 个）",
+      "showMoreSteps_few": "显示更多步骤（还有 {{formattedCount}} 个）",
+      "showMoreSteps_many": "显示更多步骤（还有 {{formattedCount}} 个）",
+      "showMoreSteps_other": "显示更多步骤（还有 {{formattedCount}} 个）",
+      "a11yShowMore_zero": "显示更多步骤，还有 {{formattedCount}} 个",
+      "a11yShowMore_one": "显示更多步骤，还有 {{formattedCount}} 个",
+      "a11yShowMore_two": "显示更多步骤，还有 {{formattedCount}} 个",
+      "a11yShowMore_few": "显示更多步骤，还有 {{formattedCount}} 个",
+      "a11yShowMore_many": "显示更多步骤，还有 {{formattedCount}} 个",
+      "a11yShowMore_other": "显示更多步骤，还有 {{formattedCount}} 个",
+      "noActions": "无操作",
+      "a11yCollapsed": "已折叠",
+      "a11yExpanded": "已展开",
+      "a11yWorking": "正在工作",
+      "a11yJoin": "，",
+      "a11yOrder": [
+        "lead",
+        "steps",
+        "actions",
+        "state"
+      ]
     },
     "sessionInfo": {
       "noUsageData": "暂无使用数据",

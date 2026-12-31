@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react"
+import { useAppTheme } from "../src/hooks/useAppTheme"
 import { Stack, router } from "expo-router"
 import { StatusBar } from "expo-status-bar"
-import { useColorScheme, View, Text, ActivityIndicator, AppState, StyleSheet } from "react-native"
+import { View, Text, ActivityIndicator, AppState, StyleSheet } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { I18nextProvider, useTranslation } from "react-i18next"
 import { KeyboardProvider } from "react-native-keyboard-controller"
@@ -20,8 +21,7 @@ import * as notifications from "../src/lib/notifications"
 // embedded node and its loopback forward to come up. Renders on every screen
 // so a slow/unreachable tailnet never looks like a frozen app.
 function TailscaleConnectingBanner() {
-  const colorScheme = useColorScheme()
-  const isDark = colorScheme === "dark"
+  const { isDark } = useAppTheme()
   const { t } = useTranslation()
   const tailscaleConnecting = useConnections((s) => s.tailscaleConnecting)
   if (!tailscaleConnecting) return null
@@ -36,8 +36,7 @@ function TailscaleConnectingBanner() {
 }
 
 function RootLayout() {
-  const colorScheme = useColorScheme()
-  const isDark = colorScheme === "dark"
+  const { isDark, backgroundColor } = useAppTheme()
   const { t } = useTranslation()
 
   const initAuth = useAuth((s) => s.initialize)
@@ -65,7 +64,16 @@ function RootLayout() {
     // Navigate to session when user taps a notification. Connection-drop
     // notifications carry no sessionId (they aren't about a session) — route
     // to the home tab instead of "/session/" (an empty, dead-end route).
+    // Dedupe notification pushes: two taps delivered back-to-back (96ms
+    // apart in OPENCODE-MOBILE-E) push two session screens while the first
+    // transition is still in flight, which crashes the native header
+    // re-attach. Ignore any tap within 1s of the previous notification
+    // push — a deliberate second tap after that still navigates.
+    let lastNotificationPushAt = 0
     const unsubNotifications = notifications.onTap((data) => {
+      const now = Date.now()
+      if (now - lastNotificationPushAt < 1000) return
+      lastNotificationPushAt = now
       if (data.sessionId) router.push(`/session/${data.sessionId}`)
       else router.push("/")
     })
@@ -144,7 +152,6 @@ function RootLayout() {
   }, [client])
 
   const isLoading = authLoading || connectionsLoading
-
   if (isLoading) {
     return (
       <View
@@ -152,7 +159,7 @@ function RootLayout() {
           flex: 1,
           justifyContent: "center",
           alignItems: "center",
-          backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
+          backgroundColor,
         }}
       >
         <ActivityIndicator size="large" color={isDark ? "#ffffff" : "#0a0a0a"} />
@@ -163,20 +170,16 @@ function RootLayout() {
   return (
     <ErrorBoundary>
       <I18nextProvider i18n={i18n}>
-        <GestureHandlerRootView style={{ flex: 1 }}>
+        <GestureHandlerRootView style={{ flex: 1, backgroundColor }}>
           <KeyboardProvider>
             <AuthGate>
               <View style={styles.flex}>
                 <TailscaleConnectingBanner />
                 <Stack
                   screenOptions={{
-                    headerStyle: {
-                      backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
-                    },
+                    headerStyle: { backgroundColor },
                     headerTintColor: isDark ? "#ffffff" : "#0a0a0a",
-                    contentStyle: {
-                      backgroundColor: isDark ? "#0a0a0a" : "#ffffff",
-                    },
+                    contentStyle: { backgroundColor },
                   }}
                 >
                   <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

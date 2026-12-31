@@ -17,7 +17,8 @@
       "display": "العرض",
       "privacy": "الخصوصية",
       "about": "حول",
-      "tailscale": "Tailscale"
+      "tailscale": "Tailscale",
+      "appearance": "المظهر"
     },
     "chat": {
       "display": {
@@ -36,6 +37,10 @@
           "messages": {
             "label": "الرسائل فقط",
             "description": "الرسائل فقط، والنشاط خلف زر واحد"
+          },
+          "ultra": {
+            "label": "مضغوط جدًا",
+            "description": "رسائلك والإجابات؛ الخطوات الفارغة في صف واحد"
           }
         }
       }
@@ -80,6 +85,10 @@
         "label": "GitHub",
         "description": "عرض الشيفرة المصدرية"
       },
+      "company": {
+        "label": "الشركة",
+        "description": "VIBE TECHNOLOGIES, LLC — agentlabs.cc"
+      },
       "docs": {
         "label": "التوثيق",
         "description": "تعلّم كيفية استخدام OpenCode"
@@ -103,7 +112,9 @@
       "privacyNotSavedTitle": "لم يُحفظ إعداد الخصوصية",
       "privacyNotSavedMessage": "تقارير الأعطال متوقفة في هذه الجلسة، لكن تعذّر حفظ اختيارك. يُرجى المحاولة مرة أخرى.",
       "notificationsDisabledTitle": "الإشعارات معطّلة",
-      "notificationsDisabledMessage": "فعّل إشعارات OpenCode من إعدادات جهازك لتصلك التنبيهات."
+      "notificationsDisabledMessage": "فعّل إشعارات OpenCode من إعدادات جهازك لتصلك التنبيهات.",
+      "appearanceNotSavedTitle": "تعذّر حفظ المظهر",
+      "appearanceNotSavedMessage": "تعذّر حفظ تفضيل المظهر. يُرجى المحاولة مرة أخرى."
     },
     "tailscale": {
       "label": "Tailscale",
@@ -173,6 +184,16 @@
           "moduleUnavailable": "Tailscale غير متاح على هذه المنصة."
         }
       }
+    },
+    "appearance": {
+      "light": "فاتح",
+      "lightDescription": "أسطح فاتحة",
+      "dark": "داكن",
+      "darkDescription": "أسطح داكنة · #111111",
+      "amoled": "AMOLED",
+      "amoledDescription": "أسود خالص · #000000",
+      "system": "النظام",
+      "systemDescription": "اتباع مظهر الجهاز"
     }
   },
   "session": {
@@ -393,6 +414,7 @@
       "malformedUrl": "تعذّر تحليل رابط الخادم. تحقق من الأخطاء الإملائية أو الأحرف الزائدة.",
       "ok": "تم الرد على نقطة فحص الصحة — الاتصال يعمل الآن.",
       "authFailed": "رفض الخادم بيانات اعتمادك (HTTP {{status}}). تحقق من كلمة المرور، ومن اسم المستخدم إذا ضبطت OPENCODE_SERVER_USERNAME على الخادم (القيمة الافتراضية له هي \"opencode\"). الخادم نفسه يعمل ويمكن الوصول إليه.",
+      "authRequired": "يطلب الخادم مصادقة، لكن الطلب لم يتضمن بيانات اعتماد (HTTP {{status}}). أدخل password للاتصال.",
       "tlsError": "مشكلة في TLS/الشهادة. جرّب http:// بدلاً من https://، أو أصلح شهادة الخادم.",
       "healthFailed": "الخادم قابل للوصول، لكن طلب /global/health فشل (HTTP {{status}}). غالبًا المسار غير صحيح أو إصدار الخادم قديم.",
       "noInternet": "لا يتوفّر للجهاز أي اتصال عامل بالإنترنت أو الشبكة إطلاقًا (فشل الفحص العام أيضًا). تحقق من Wi-Fi/بيانات الجوال وحالة Tailscale (VPN).",
@@ -640,6 +662,55 @@
       "working": "جارٍ العمل…",
       "showMore": "عرض المزيد",
       "showMoreTools": "عرض المزيد من استدعاءات الأدوات ({{count}} أخرى)"
+    },
+    "sequenceRow": {
+      "steps_zero": "{{formattedCount}} خطوة",
+      "steps_one": "{{formattedCount}} خطوة",
+      "steps_two": "{{formattedCount}} خطوتان",
+      "steps_few": "{{formattedCount}} خطوات",
+      "steps_many": "{{formattedCount}} خطوة",
+      "steps_other": "{{formattedCount}} خطوة",
+      "actions_zero": "{{formattedCount}} إجراء",
+      "actions_one": "{{formattedCount}} إجراء",
+      "actions_two": "{{formattedCount}} إجراءان",
+      "actions_few": "{{formattedCount}} إجراءات",
+      "actions_many": "{{formattedCount}} إجراء",
+      "actions_other": "{{formattedCount}} إجراء",
+      "actionsSoFar_zero": "{{formattedCount}} إجراء حتى الآن",
+      "actionsSoFar_one": "{{formattedCount}} إجراء حتى الآن",
+      "actionsSoFar_two": "{{formattedCount}} إجراءان حتى الآن",
+      "actionsSoFar_few": "{{formattedCount}} إجراءات حتى الآن",
+      "actionsSoFar_many": "{{formattedCount}} إجراء حتى الآن",
+      "actionsSoFar_other": "{{formattedCount}} إجراء حتى الآن",
+      "stepsSoFar_zero": "{{formattedCount}} خطوة حتى الآن",
+      "stepsSoFar_one": "{{formattedCount}} خطوة حتى الآن",
+      "stepsSoFar_two": "{{formattedCount}} خطوتان حتى الآن",
+      "stepsSoFar_few": "{{formattedCount}} خطوات حتى الآن",
+      "stepsSoFar_many": "{{formattedCount}} خطوة حتى الآن",
+      "stepsSoFar_other": "{{formattedCount}} خطوة حتى الآن",
+      "showMoreSteps_zero": "عرض المزيد من الخطوات (تبقّى {{formattedCount}})",
+      "showMoreSteps_one": "عرض المزيد من الخطوات (تبقّى {{formattedCount}})",
+      "showMoreSteps_two": "عرض المزيد من الخطوات (تبقّى {{formattedCount}})",
+      "showMoreSteps_few": "عرض المزيد من الخطوات (تبقّى {{formattedCount}})",
+      "showMoreSteps_many": "عرض المزيد من الخطوات (تبقّى {{formattedCount}})",
+      "showMoreSteps_other": "عرض المزيد من الخطوات (تبقّى {{formattedCount}})",
+      "a11yShowMore_zero": "عرض المزيد من الخطوات، تبقّى {{formattedCount}}",
+      "a11yShowMore_one": "عرض المزيد من الخطوات، تبقّى {{formattedCount}}",
+      "a11yShowMore_two": "عرض المزيد من الخطوات، تبقّى {{formattedCount}}",
+      "a11yShowMore_few": "عرض المزيد من الخطوات، تبقّى {{formattedCount}}",
+      "a11yShowMore_many": "عرض المزيد من الخطوات، تبقّى {{formattedCount}}",
+      "a11yShowMore_other": "عرض المزيد من الخطوات، تبقّى {{formattedCount}}",
+      "noActions": "لا إجراءات",
+      "a11yCollapsed": "مطوي",
+      "a11yExpanded": "موسّع",
+      "a11yWorking": "جارٍ العمل",
+      "a11yJoin": "، ",
+      "a11yOrder": [
+        "lead",
+        "steps",
+        "actions",
+        "state"
+      ]
     },
     "sessionInfo": {
       "noUsageData": "لا توجد بيانات استخدام بعد",

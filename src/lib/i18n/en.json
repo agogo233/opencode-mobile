@@ -17,7 +17,8 @@
       "display": "Display",
       "privacy": "Privacy",
       "about": "About",
-      "tailscale": "Tailscale"
+      "tailscale": "Tailscale",
+      "appearance": "Appearance"
     },
     "chat": {
       "display": {
@@ -36,6 +37,10 @@
           "messages": {
             "label": "Messages Only",
             "description": "Only messages; activity behind one chip"
+          },
+          "ultra": {
+            "label": "Ultra Compact",
+            "description": "Your messages and answers; empty steps in one row"
           }
         }
       }
@@ -80,6 +85,10 @@
         "label": "GitHub",
         "description": "View source code"
       },
+      "company": {
+        "label": "Company",
+        "description": "VIBE TECHNOLOGIES, LLC — agentlabs.cc"
+      },
       "docs": {
         "label": "Documentation",
         "description": "Learn how to use OpenCode"
@@ -103,7 +112,9 @@
       "privacyNotSavedTitle": "Privacy Setting Not Saved",
       "privacyNotSavedMessage": "Crash reporting is off for this session, but your choice could not be saved. Please try again.",
       "notificationsDisabledTitle": "Notifications Disabled",
-      "notificationsDisabledMessage": "Enable notifications for OpenCode in your device settings to receive alerts."
+      "notificationsDisabledMessage": "Enable notifications for OpenCode in your device settings to receive alerts.",
+      "appearanceNotSavedTitle": "Appearance could not be saved",
+      "appearanceNotSavedMessage": "Your appearance preference could not be saved. Please try again."
     },
     "tailscale": {
       "label": "Tailscale",
@@ -173,6 +184,16 @@
           "moduleUnavailable": "Tailscale is unavailable on this platform."
         }
       }
+    },
+    "appearance": {
+      "light": "Light",
+      "lightDescription": "Bright surfaces",
+      "dark": "Dark",
+      "darkDescription": "Dark surfaces · #111111",
+      "amoled": "AMOLED",
+      "amoledDescription": "Pure black · #000000",
+      "system": "System",
+      "systemDescription": "Follow device appearance"
     }
   },
   "session": {
@@ -393,6 +414,7 @@
       "malformedUrl": "The server URL could not be parsed. Check for typos or extra characters.",
       "ok": "Health endpoint responded — connection actually works now.",
       "authFailed": "The server rejected your credentials (HTTP {{status}}). Check the password, and the username if you set OPENCODE_SERVER_USERNAME on the server (it defaults to \"opencode\"). The server itself is running and reachable.",
+      "authRequired": "The server requires authentication, but no credentials were sent (HTTP {{status}}). Enter the password to connect.",
       "tlsError": "TLS/certificate problem. Try http:// instead of https://, or fix the server certificate.",
       "healthFailed": "Server is reachable but /global/health failed (HTTP {{status}}). Likely a wrong path or an old server version.",
       "noInternet": "The device has no working internet/network at all (public check also failed). Check Wi-Fi/data and Tailscale (VPN) status.",
@@ -640,6 +662,55 @@
       "working": "Working…",
       "showMore": "Show more",
       "showMoreTools": "Show more tool calls ({{count}} more)"
+    },
+    "sequenceRow": {
+      "steps_zero": "{{formattedCount}} steps",
+      "steps_one": "{{formattedCount}} step",
+      "steps_two": "{{formattedCount}} steps",
+      "steps_few": "{{formattedCount}} steps",
+      "steps_many": "{{formattedCount}} steps",
+      "steps_other": "{{formattedCount}} steps",
+      "actions_zero": "{{formattedCount}} actions",
+      "actions_one": "{{formattedCount}} action",
+      "actions_two": "{{formattedCount}} actions",
+      "actions_few": "{{formattedCount}} actions",
+      "actions_many": "{{formattedCount}} actions",
+      "actions_other": "{{formattedCount}} actions",
+      "actionsSoFar_zero": "{{formattedCount}} actions so far",
+      "actionsSoFar_one": "{{formattedCount}} action so far",
+      "actionsSoFar_two": "{{formattedCount}} actions so far",
+      "actionsSoFar_few": "{{formattedCount}} actions so far",
+      "actionsSoFar_many": "{{formattedCount}} actions so far",
+      "actionsSoFar_other": "{{formattedCount}} actions so far",
+      "stepsSoFar_zero": "{{formattedCount}} steps so far",
+      "stepsSoFar_one": "{{formattedCount}} step so far",
+      "stepsSoFar_two": "{{formattedCount}} steps so far",
+      "stepsSoFar_few": "{{formattedCount}} steps so far",
+      "stepsSoFar_many": "{{formattedCount}} steps so far",
+      "stepsSoFar_other": "{{formattedCount}} steps so far",
+      "showMoreSteps_zero": "Show more steps ({{formattedCount}} more)",
+      "showMoreSteps_one": "Show more steps ({{formattedCount}} more)",
+      "showMoreSteps_two": "Show more steps ({{formattedCount}} more)",
+      "showMoreSteps_few": "Show more steps ({{formattedCount}} more)",
+      "showMoreSteps_many": "Show more steps ({{formattedCount}} more)",
+      "showMoreSteps_other": "Show more steps ({{formattedCount}} more)",
+      "a11yShowMore_zero": "Show more steps, {{formattedCount}} more",
+      "a11yShowMore_one": "Show more steps, {{formattedCount}} more",
+      "a11yShowMore_two": "Show more steps, {{formattedCount}} more",
+      "a11yShowMore_few": "Show more steps, {{formattedCount}} more",
+      "a11yShowMore_many": "Show more steps, {{formattedCount}} more",
+      "a11yShowMore_other": "Show more steps, {{formattedCount}} more",
+      "noActions": "no actions",
+      "a11yCollapsed": "collapsed",
+      "a11yExpanded": "expanded",
+      "a11yWorking": "Working",
+      "a11yJoin": ", ",
+      "a11yOrder": [
+        "lead",
+        "steps",
+        "actions",
+        "state"
+      ]
     },
     "sessionInfo": {
       "noUsageData": "No usage data yet",

@@ -1,3 +1,4 @@
+import { useAppTheme } from "../../hooks/useAppTheme"
 import { memo, useState, useCallback } from "react"
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Platform } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
@@ -445,6 +446,7 @@ interface Props {
 export const ToolCallCard = memo(
 function ToolCallCard({ tool, isDark, onLoadFull, couldntLoad }: Props) {
   const { t } = useTranslation()
+  const { isAmoled } = useAppTheme()
   const [expanded, setExpanded] = useState(false)
   const icon = (tool.tool && TOOL_ICONS[tool.tool]) || "extension-puzzle-outline"
   const status = tool.state?.status || "pending"
@@ -462,6 +464,7 @@ function ToolCallCard({ tool, isDark, onLoadFull, couldntLoad }: Props) {
       style={[
         s.card,
         isDark && s.cardDark,
+        isAmoled && s.cardAmoled,
         status === "error" && s.cardError,
         status === "error" && isDark && s.cardErrorDark,
       ]}
@@ -554,6 +557,7 @@ const s = StyleSheet.create({
     borderColor: "#f0f0f0",
   },
   cardDark: { backgroundColor: "#2a2a2a", borderColor: "#3a3a3a" },
+  cardAmoled: { backgroundColor: "#0a0a0a", borderColor: "#1a1a1a" },
   cardError: { borderColor: "#fecaca" },
   cardErrorDark: { borderColor: "#7f1d1d" },
 

@@ -1,5 +1,6 @@
+import { useAppTheme } from "../../hooks/useAppTheme"
 import { cloneElement, isValidElement, memo, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
-import { View, Text, TouchableOpacity, useColorScheme, Platform, type ImageStyle, type StyleProp, type ViewStyle, type TextStyle } from "react-native"
+import { View, Text, TouchableOpacity, Platform, type ImageStyle, type StyleProp, type ViewStyle, type TextStyle } from "react-native"
 import { useMarkdown, Renderer } from "react-native-marked"
 import { useTranslation } from "react-i18next"
 import { CodeBlock } from "./CodeBlock"
@@ -615,6 +616,14 @@ export const darkTheme = {
   hr: { ...lightTheme.hr, backgroundColor: "#2a2a2a" },
 }
 
+export const amoledTheme = {
+  ...darkTheme,
+  blockquote: { ...darkTheme.blockquote, borderLeftColor: "#1a1a1a" },
+  code: { ...darkTheme.code, backgroundColor: "#0a0a0a" },
+  codespan: { ...darkTheme.codespan, backgroundColor: "#0a0a0a" },
+  hr: { ...darkTheme.hr, backgroundColor: "#1a1a1a" },
+}
+
 // Re-exported so the regression tests drive the real counter the
 // windowing below uses (implementation: ./count-views).
 export { countBlockViews } from "./count-views"
@@ -864,8 +873,8 @@ function useThrottledValue(value: string, delayMs: number): string {
 
 export function Markdown({ children, truncated, partID, onLoadFull, live, couldntLoad }: Props) {
   const { t } = useTranslation()
-  const isDark = useColorScheme() === "dark"
-  const theme = isDark ? darkTheme : lightTheme
+  const { isDark, isAmoled } = useAppTheme()
+  const theme = isAmoled ? amoledTheme : isDark ? darkTheme : lightTheme
 
   // Coalesce streamed re-parses (see useThrottledValue): feeding the
   // throttled text to the chunker means the expensive re-parse runs at

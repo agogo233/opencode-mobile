@@ -175,6 +175,7 @@ export async function probeConnection(
       timedFetch("server-root", `${base}/`, { headers }, { requireOk: false }),
       timedFetch("internet", INTERNET_CHECK_URL),
     ])
+    health.authProvided = Boolean(auth?.password)
   } else {
     const skipped: ProbeAttempt = { name: "health", target: url, ok: false, durationMs: 0, error: "skipped: malformed url" }
     health = skipped
@@ -215,6 +216,7 @@ const FAILURE_SUFFIX: Record<Classification, string> = {
   "no-internet": "noInternet",
   "server-unreachable": "serverUnreachable",
   "auth-failed": "authFailed",
+  "auth-required": "authRequired",
   "health-failed": "healthFailed",
   "tls-error": "tlsError",
   "timeout": "timeout",

@@ -1,3 +1,4 @@
+import { useAppTheme } from "../../hooks/useAppTheme"
 import { memo, useMemo, useState } from "react"
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from "react-native"
 import { wideTextSelection } from "../../lib/scroll-config"
@@ -14,6 +15,7 @@ interface Props {
 
 export const DiffView = memo(
 function DiffView({ before, after, isDark }: Props) {
+  const { isAmoled } = useAppTheme()
   const [windows, setWindows] = useState(1)
   const lines = useMemo(() => computeDiff(before, after), [before, after])
   const sel = wideTextSelection(Platform.OS)
@@ -41,7 +43,7 @@ function DiffView({ before, after, isDark }: Props) {
   const remaining = rows.length - visibleRows.length
 
   return (
-    <View style={[s.container, isDark && s.containerDark]} testID="diff-view">
+    <View style={[s.container, isDark && s.containerDark, isAmoled && s.containerAmoled]} testID="diff-view">
       {visibleRows.map(({ line, idx, chunk, chunkIdx }) => (
         <View
           key={`${idx}-${chunkIdx}`}
@@ -89,6 +91,7 @@ const s = StyleSheet.create({
     marginTop: 6,
   },
   containerDark: { backgroundColor: "#1a1a1a" },
+  containerAmoled: { backgroundColor: "#000000", borderWidth: 1, borderColor: "#1a1a1a" },
 
   line: {
     flexDirection: "row",

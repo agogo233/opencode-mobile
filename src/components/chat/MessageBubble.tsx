@@ -1,5 +1,6 @@
-import { memo, useCallback, useMemo, useState } from "react"
-import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform, ActivityIndicator } from "react-native"
+import { useAppTheme } from "../../hooks/useAppTheme"
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react"
+import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Platform } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTranslation } from "react-i18next"
 import { Markdown, LinkifiedText } from "../markdown"
@@ -69,15 +70,20 @@ interface Props {
   onLoadPart?: (messageID: string, partID: string) => void
   onLoadMessage?: (messageID: string) => void
   couldntLoad?: Record<string, boolean>
-  // Chat display mode (issue #320). "full" is the pre-#320 rendering,
-  // untouched; "compact" folds >= 3 activity parts into one group row;
-  // "messages" folds >= 1 into a chip. Defaults to "full" so callers that
+  // Chat display mode (issue #320, ultra #360). "full" is the pre-#320
+  // rendering, untouched; "compact" folds >= 3 activity parts into one
+  // group row; "messages" and "ultra" fold >= 1 into a chip (ultra
+  // bubbles render with Messages Only semantics). Defaults to "full" so callers that
   // do not pass a mode (the demo screen) render exactly as before.
   displayMode?: ChatDisplayMode
   // Activity-group expansion, owned by the session screen in a set keyed by
   // message id so it survives FlatList cell recycling (issue #320).
   activityExpanded?: boolean
   onToggleActivity?: (messageID: string) => void
+  // Ultra Compact (#360 §6): structural signature report for the sequence
+  // height version. One report on mount is mandatory (even when equal to
+  // the screen's default), then on change; the screen deduplicates.
+  onMemberSignature?: (messageID: string, signature: string) => void
 }
 
 // TODO: Replace with streamdown-rn once React 19 types PR lands - it has
@@ -160,8 +166,10 @@ function MessageBubble({
     displayMode = "full",
     activityExpanded = false,
     onToggleActivity,
+    onMemberSignature,
   }: Props) {
     const { t } = useTranslation()
+    const { isAmoled } = useAppTheme()
     const isUser = message.role === "user"
     // Row-level parts subscription (perf): the row only wakes when its own
     // parts change, not on every streamed token in the session.
@@ -212,6 +220,26 @@ function MessageBubble({
     const reasoning = useMemo(() => reasoningParts.map((p) => p.text ?? "").join(""), [reasoningParts])
     const grouped = presentation === "group" || presentation === "chip"
 
+    // Height-version signature (#360 §6): chip presence/expansion, card
+    // windows, completion/footer presence, stub ids, tool statuses, and
+    // a rendered-line bucket for reasoning only while it is rendered
+    // (grouped + expanded) — hidden streaming reasoning never churns it.
+    const memberSignature = [
+      presentation,
+      activityExpanded ? 1 : 0,
+      toolWindows,
+      errorWindows,
+      live ? 1 : 0,
+      message.tokens ? 1 : 0,
+      toolParts.map((part) => part.state?.status ?? "").join(","),
+      grouped && activityExpanded ? Math.ceil(reasoning.length / 44) : 0,
+      parts.filter((part) => part.truncated).map((part) => part.id).join(","),
+      droppedCount,
+    ].join("|")
+    useLayoutEffect(() => {
+      onMemberSignature?.(message.id, memberSignature)
+    }, [message.id, memberSignature, onMemberSignature])
+
     const loadFull = useMemo(
       () => (onLoadFull ? (partID: string) => onLoadFull(message.id, partID) : undefined),
       [onLoadFull, message.id],
@@ -228,7 +256,9 @@ function MessageBubble({
           s.bubble,
           isUser ? s.user : s.assistant,
           isUser && isDark && s.userDark,
+          isUser && isAmoled && s.userAmoled,
           !isUser && isDark && s.assistantDark,
+          !isUser && isAmoled && s.assistantAmoled,
         ]}
         testID={`chat-bubble-${message.role}`}
       >
@@ -241,12 +271,12 @@ function MessageBubble({
           />
           <Text style={[s.role, isUser && s.roleUser, isDark && s.textWhite]}>{isUser ? t("chat.role.you") : t("chat.role.assistant")}</Text>
           {message.model && (
-            <Text style={[s.modelTag, isDark && s.modelTagDark]} numberOfLines={1}>
+            <Text style={[s.modelTag, isDark && s.modelTagDark, isAmoled && s.modelTagAmoled]} numberOfLines={1}>
               {boundForDisplay(message.model.modelID, 200)}
             </Text>
           )}
           {!isUser && message.modelID && (
-            <Text style={[s.modelTag, isDark && s.modelTagDark]} numberOfLines={1}>
+            <Text style={[s.modelTag, isDark && s.modelTagDark, isAmoled && s.modelTagAmoled]} numberOfLines={1}>
               {boundForDisplay(message.modelID, 200)}
             </Text>
           )}
@@ -457,7 +487,7 @@ function MessageBubble({
 
         {/* Parts dropped by the per-message cap (#331 §2.5) */}
         {droppedCount > 0 && (
-          <View testID={`parts-dropped-${message.id}`} style={[s.stubRow, isDark && s.stubRowDark]}>
+          <View testID={`parts-dropped-${message.id}`} style={[s.stubRow, isDark && s.stubRowDark, isAmoled && s.stubRowAmoled]}>
             <Text style={[s.stubText, isDark && s.stubTextDark]}>
               {t("session.partsDropped", { count: droppedCount })}
             </Text>
@@ -479,7 +509,7 @@ function MessageBubble({
             an errored run looked identical to a successful one when reading
             history; the live case is covered by the session error banner. */}
         {message.error?.message && (
-          <View style={[s.errorBlock, isDark && s.errorBlockDark]}>
+          <View style={[s.errorBlock, isDark && s.errorBlockDark, isAmoled && s.errorBlockAmoled]}>
             {/* Bounded split rendering (issue #335): provider error strings
                 can be arbitrarily long; chunks keep each measure bounded.
                 Bounded mount batch (issue #345): chunks window like the
@@ -540,6 +570,7 @@ function MessageBubble({
     if ((prev.displayMode ?? "full") !== (next.displayMode ?? "full")) return false
     if (!!prev.activityExpanded !== !!next.activityExpanded) return false
     if (prev.onToggleActivity !== next.onToggleActivity) return false
+    if (prev.onMemberSignature !== next.onMemberSignature) return false
     // parts is optional (row-level subscription supplies it when omitted); both
     // sides share the same style here, so undefined == undefined short-circuits.
     const prevParts = prev.parts ?? EMPTY_PARTS
@@ -556,8 +587,10 @@ const s = StyleSheet.create({
   bubble: { marginBottom: 16, padding: 12, borderRadius: 12, maxWidth: "100%" },
   user: { backgroundColor: "#f5f5f5", marginLeft: 32 },
   userDark: { backgroundColor: "#1a1a1a" },
+  userAmoled: { backgroundColor: "#0a0a0a", borderWidth: 1, borderColor: "#1a1a1a" },
   assistant: { backgroundColor: "#f0f0ff" },
   assistantDark: { backgroundColor: "#1a1a2e" },
+  assistantAmoled: { backgroundColor: "#080812", borderWidth: 1, borderColor: "#1a1a1a" },
 
   header: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   role: { fontSize: 13, fontWeight: "600", color: "#666666" },
@@ -597,6 +630,7 @@ const s = StyleSheet.create({
     overflow: "hidden",
   },
   modelTagDark: { backgroundColor: "#2a2a2a", color: "#888888" },
+  modelTagAmoled: { backgroundColor: "#0a0a0a", borderWidth: 1, borderColor: "#1a1a1a" },
 
   messageText: { fontSize: 15, lineHeight: 22, color: "#0a0a0a" },
   markdownWrap: { marginHorizontal: -4 },
@@ -614,6 +648,7 @@ const s = StyleSheet.create({
     backgroundColor: "#fafafa",
   },
   stubRowDark: { borderColor: "#404040", backgroundColor: "#1a1a1a" },
+  stubRowAmoled: { borderColor: "#1a1a1a", backgroundColor: "#0a0a0a" },
   stubText: { fontSize: 13, color: "#525252" },
   stubTextDark: { color: "#d4d4d4" },
   loadText: { color: "#8b5cf6", fontSize: 13, fontWeight: "600", paddingTop: 6 },
@@ -634,6 +669,7 @@ const s = StyleSheet.create({
     borderColor: "#fecaca",
   },
   errorBlockDark: { backgroundColor: "#3b1212", borderColor: "#7f1d1d" },
+  errorBlockAmoled: { backgroundColor: "#1c0808", borderColor: "#5c1414" },
   errorBlockText: { color: "#b91c1c", fontSize: 13 },
   errorBlockTextDark: { color: "#fca5a5" },
 
