@@ -1,5 +1,5 @@
-v0.5.2 — LaTeX math formulas, stability fixes
+v0.5.3 — Ultra Compact chat, themes, crash fixes
 
-• LaTeX math formulas in chat now render as formatted math, inline and display.
-• Fixed a crash that could happen when switching between sessions (#357).
-• Stability fixes for long chats and streaming performance.
+• New Ultra Compact chat display mode: sequences of assistant steps with no output collapse into one row.
+• New appearance themes in Settings: System, Light, Dark, and AMOLED.
+• Improved 401 diagnostics, plus crash and stability fixes from upstream 0.4.36–0.4.38.

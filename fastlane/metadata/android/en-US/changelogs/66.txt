@@ -1,0 +1,8 @@
+v0.5.3 — Ultra Compact chat, themes, crash fixes
+
+• New Ultra Compact chat display mode: sequences of assistant steps with no output collapse into one row.
+• New appearance themes in Settings: System, Light, Dark, and AMOLED.
+• Settings now link to the project repository and publisher.
+• Improved 401 diagnostics: a server that requires authentication without sent credentials now says so, instead of blaming your saved credentials.
+• Crash and stability fixes for session lists and notification delivery.
+• Includes upstream 0.4.36/0.4.37/0.4.38 fixes.
