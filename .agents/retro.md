@@ -108,3 +108,22 @@ Never repeat the same uid target more than 3 times.
 **Correct pattern**: when a workflow creates a labeled issue, create the label in the same change (or ensure it at runtime), and treat a red scheduled run as lost signal, not noise. The shipped fix makes label problems non-fatal (`ensure_label()` + unlabeled fallback in `create_issue()`) so feedback can never be dropped by a label/permission issue; genuine gh failures still fail the run red.
 
 **Time cost**: ~2–4 days of dropped review signal before a routine state pass caught it. A one-line `gh label create` at workflow-introduction time (or a daily red-run triage) would have prevented it.
+
+---
+
+## 2026-12-31: upstream 0.4.38 sync — #330 R8 package auto-pulled, deferred deliberately
+
+**Problem**: the 0.4.35→0.4.38 merge (39bc52e) auto-pulled the upstream #330 R8/Sentry release-optimization package through its *new files* (`plugins/withAndroidReleaseOptimization*.js`, `scripts/check-release-optimization.py`, `scripts/verify-sentry-proguard.py`, `docs/android-release-optimization.md`) and auto-merged gradle hunks (`android.enableMinifyInReleaseBuilds=true`, 4G heap, sentry classpath, R8 keep rules) — the conflicted files (`android/app/build.gradle`, `app.json`) were resolved to local, but nothing guarded the non-conflicting side. Caught by the post-merge review subagent, dropped in 2a23e51.
+
+**Mistake**: when deferring an upstream feature, resolve "keep local" only on the conflicting files and assume the rest is inert. A whole upstream feature spans new files (auto-merge as `A`) + auto-merged hunks + workflow references; "deferred" must be enforced file-by-file, then grep-verified (`grep -rn "withAndroidReleaseOptimization\|enableMinifyInReleaseBuilds\|sentry-android-gradle-plugin"`).
+
+**Correct pattern**: for every deferred upstream package, list its file footprint from `git diff --name-only <base>..<upstream>` up front and `git rm`/restore each non-conflicting piece explicitly. Also: `git checkout --ours -- <path>` is a no-op in this git (2.39) — use `git show :2:<path> > <path> && git add <path>` for "keep local" resolutions.
+
+**R8 pickup checklist** (when R8 is adopted; Play DEX-obfuscation deadline 2027-02-01):
+1. Re-pull the #330 files above; fork-adapt the plugin (strip sentry classpath + `sentry{}` block + test expectations — the fork ships no Sentry).
+2. Add keep rules for the embedded Tailscale bridge (gomobile-generated classes + `TailscaleModule`) — unverified surface under R8.
+3. Re-add `./plugins/withAndroidReleaseOptimization` to `app.json` (prebuild writes it back into `android/`).
+4. Verify `react-native-screens` 4.25.2 (unpatched, no `patches/` dir in the fork) still covers the #357/#380 header-detach defect upstream pinned via `patches/react-native-screens+4.16.0.patch`.
+5. Cloud CI release build + install smoke; no local Android builds.
+
+**Time cost**: ~20 min (review subagent + one fix commit) instead of shipping an unvalidated R8 release build to the internal track.
